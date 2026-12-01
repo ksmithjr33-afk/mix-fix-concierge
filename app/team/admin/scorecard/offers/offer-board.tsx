@@ -296,6 +296,7 @@ function Settings({ board, canEdit }: { board: Board; canEdit: boolean }) {
   const [headStartMin, setHead] = useState(String(s.headStartMin));
   const [windowHours, setWindow] = useState(String(s.windowMin / 60));
   const [startDaysBefore, setDays] = useState(String(s.startDaysBefore));
+  const [nightWithinHours, setNight] = useState(String(s.nightWithinHours));
   const [busy, setBusy] = useState(false);
   const [msg, setMsg] = useState("");
 
@@ -303,7 +304,7 @@ function Settings({ board, canEdit }: { board: Board; canEdit: boolean }) {
     setBusy(true);
     setMsg("");
     try {
-      await post({ action: "settings", headStartMin: Number(headStartMin), windowMin: Math.round(Number(windowHours) * 60), startDaysBefore: Number(startDaysBefore) });
+      await post({ action: "settings", headStartMin: Number(headStartMin), windowMin: Math.round(Number(windowHours) * 60), startDaysBefore: Number(startDaysBefore), nightWithinHours: Number(nightWithinHours) });
       setMsg("Saved.");
       router.refresh();
     } catch (err) {
@@ -316,19 +317,26 @@ function Settings({ board, canEdit }: { board: Board; canEdit: boolean }) {
   return (
     <section className={card} aria-label="Offer settings">
       <h2 className="font-heading text-base font-bold text-[#2C2420]">Offer settings</h2>
-      <p className="text-sm text-[#6B5D52] mb-2">Only daytime counts toward the head start and the window: 9 AM to 8 PM in the event&apos;s market. The offer texts themselves go out at any hour.</p>
-      <div className="grid gap-2 sm:grid-cols-3">
+      <p className="text-sm text-[#6B5D52] mb-2">
+        The head start and the window count daytime only, 9 AM to 8 PM in the event&apos;s market, unless the event starts within the hours set below when offers start: then every hour counts, day or night. Offers keep the clock they started with. The offer texts themselves go out at any hour.
+      </p>
+      <div className="grid gap-2 sm:grid-cols-2">
         <label className="text-sm text-[#6B5D52]">
-          Head start between ranks (daytime minutes)
+          Head start between ranks (minutes)
           <input inputMode="numeric" disabled={!canEdit} value={headStartMin} onChange={(e) => setHead(e.target.value)} className={input} />
         </label>
         <label className="text-sm text-[#6B5D52]">
-          Window per tier (daytime hours)
+          Window per tier (hours)
           <input inputMode="decimal" disabled={!canEdit} value={windowHours} onChange={(e) => setWindow(e.target.value)} className={input} />
         </label>
         <label className="text-sm text-[#6B5D52]">
           Automatic: start offers this many days before the event
           <input inputMode="numeric" disabled={!canEdit} value={startDaysBefore} onChange={(e) => setDays(e.target.value)} className={input} />
+        </label>
+        <label className="text-sm text-[#6B5D52]">
+          Count night hours when the event is within this many hours
+          <input inputMode="numeric" disabled={!canEdit} value={nightWithinHours} onChange={(e) => setNight(e.target.value)} className={input} />
+          <span className="block text-xs mt-1">0 turns it off: every event uses the daytime clock.</span>
         </label>
       </div>
       <p className="text-sm text-[#6B5D52] mt-3" data-approval-note>

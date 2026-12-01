@@ -19,17 +19,20 @@ import { bartenderRows } from "@/lib/team/event-roles";
 import { assignmentsWithRoles } from "@/lib/team/event-roles-db";
 import { anyoneBeyondDeveloping, offerOrder } from "@/lib/team/scorecard-ranks-db";
 import {
+  CLOCK_LABEL,
   GROUP_LABEL,
   MODE_LABEL,
   SAME_DAY_REASON,
+  clockFor,
   daysUntil,
   planTimes,
+  type Clock,
   skipReason,
   type Group,
   type Mode,
   type Planned,
 } from "@/lib/team/offers";
-import { advanceRun, busyFor, countOnFile, createRun, eventFit, liveRun, offerSettings, runView, runsFor, whenIn, type Result, type RunView } from "@/lib/team/offers-db";
+import { advanceRun, busyFor, countOnFile, createRun, eventFit, eventStartOf, liveRun, offerSettings, runView, runsFor, whenIn, type Result, type RunView } from "@/lib/team/offers-db";
 
 const fail = (error: string, status = 409) => ({ ok: false as const, error, status });
 
@@ -60,6 +63,8 @@ export interface EventPlan {
   sameDayLines: { staffId: string; name: string; group: string; rank: number }[]; // greyed on the Team tab: "Already on an event that day"
   skipped: { name: string; reason: string }[];
   teamApproved: boolean;
+  clock: Clock; // which clock the head start and window would count on if sent now
+  clockLabel: string;
   block: string | null; // why offers cannot start now
 }
 
@@ -69,7 +74,7 @@ export async function planFor(session: SessionRow, viewer: StaffMember | null, n
   const needed = countOnFile(session);
   const asg = await assignmentsOf(session.id);
   const spots = staffingCounts(needed, asg.map((a) => a.status)).stillNeeded;
-  const base: EventPlan = { market, needed, spots, order: [], planned: [], sameDay: [], sameDayLines: [], skipped: [], teamApproved: false, block: null };
+  const base: EventPlan = { market, needed, spots, order: [], planned: [], sameDay: [], sameDayLines: [], skipped: [], teamApproved: false, clock: "daytime", clockLabel: CLOCK_LABEL.daytime, block: null };
   if (!market) return { ...base, block: "Set the event's market first." };
   if (needed === null) return { ...base, block: "No bartender count on file. Set it so offers can start." };
   const day = eventSchedule(eventData(session)).day;
@@ -95,11 +100,15 @@ export async function planFor(session: SessionRow, viewer: StaffMember | null, n
   // Already on an event that day: after the eligible in their group, offered only if they come off it.
   const sameDay = busyThatDay.map((o) => ({ staffId: o.staffId, name: byId.get(o.staffId)!.name, grp: o.grp, rank: ++place[o.grp] }));
   const settings = await offerSettings();
-  const planned = planTimes(ranked, now, spots, settings, marketTz(market));
+  // Last minute events count every hour; the run keeps this clock once started.
+  const clock = clockFor(eventStartOf(session), now, settings.nightWithinHours);
+  const planned = planTimes(ranked, now, spots, settings, marketTz(market), clock);
   const onEvent = asg.filter((a) => a.status !== "declined").map((a) => a.staff_id);
   return {
     ...base,
     planned,
+    clock,
+    clockLabel: CLOCK_LABEL[clock],
     sameDay,
     sameDayLines: sameDay.map((p) => {
       const self = viewer?.id === p.staffId;
@@ -132,7 +141,7 @@ export async function startOffers(by: StaffMember | null, session: SessionRow, n
   if (await liveRun(session.id)) return fail("Offers are already running for this event.");
   const plan = await planFor(session, by, now);
   if (plan.block) return fail(plan.block);
-  const made = await createRun(session, { spots: plan.spots, teamApproved: plan.teamApproved, by, how, planned: plan.planned, sameDay: plan.sameDay, now });
+  const made = await createRun(session, { spots: plan.spots, teamApproved: plan.teamApproved, by, how, planned: plan.planned, clock: plan.clock, sameDay: plan.sameDay, now });
   if (!made.ok) return made;
   await advanceRun(made.run, now);
   return { ok: true, runId: made.run.id };

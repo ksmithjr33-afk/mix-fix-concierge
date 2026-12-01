@@ -8,8 +8,13 @@
 // the spot still open, the next group starts the same way. While two or more
 // spots are open, the first two groups go out together from the start.
 //
-// Only daytime counts toward the head start and the window: 9:00 AM to 8:00
-// PM in the event's market. The offer texts themselves go out at any hour,
+// Two clocks for the head start and the window. Normally only daytime
+// counts: 9:00 AM to 8:00 PM in the event's market. For a last minute event
+// (it starts within "Count night hours when the event is within this many
+// hours" of the moment offers start, default 72, 0 off) every hour counts,
+// day or night, so the next person is texted on the real clock. A run keeps
+// the clock it started with, even if the event crosses the line while offers
+// are running. The offer texts themselves go out at any hour,
 // quiet hours included: the first offer goes the moment offers start, and any
 // offer that comes due (a pass, a withdrawn request) goes right away, so a last
 // minute booking never waits for the morning.
@@ -48,6 +53,7 @@ export interface OfferSettings {
   windowMin: number; // daytime minutes per group
   holdOverGuests: number; // over this many guests is noted on the request
   startDaysBefore: number; // Automatic starts offers this many days before the event
+  nightWithinHours: number; // every hour counts when the event starts within this many hours of the offers starting; 0 off
   modes: Record<Market, Mode>;
   reviewed: Partial<Record<Market, Reviewed>>; // "Order reviewed", needed before Automatic
 }
@@ -57,6 +63,7 @@ export const OFFER_DEFAULTS: OfferSettings = {
   windowMin: 180,
   holdOverGuests: 150,
   startDaysBefore: 30,
+  nightWithinHours: 72,
   modes: Object.fromEntries(MARKETS.map((m) => [m, "suggest"])) as Record<Market, Mode>,
   reviewed: {},
 };
@@ -88,6 +95,7 @@ export function readOfferSettings(v: unknown): OfferSettings {
     windowMin: int(o.windowMin, 15, 1440) ?? OFFER_DEFAULTS.windowMin,
     holdOverGuests: int(o.holdOverGuests, 1, 5000) ?? OFFER_DEFAULTS.holdOverGuests,
     startDaysBefore: int(o.startDaysBefore, 1, 365) ?? OFFER_DEFAULTS.startDaysBefore,
+    nightWithinHours: int(o.nightWithinHours, 0, 720) ?? OFFER_DEFAULTS.nightWithinHours,
     modes,
     reviewed,
   };
@@ -104,6 +112,9 @@ export function validateOfferSettings(raw: Record<string, unknown>, current: Off
   if (windowMin === null) return { ok: false, error: "Window per tier: 15 to 1440 daytime minutes." };
   const startDaysBefore = int(raw.startDaysBefore, 1, 365);
   if (startDaysBefore === null) return { ok: false, error: "Start offers: 1 to 365 days before the event." };
+  // Left out (the market mode buttons send only the timing fields): keep what is saved.
+  const nightWithinHours = raw.nightWithinHours === undefined ? current.nightWithinHours : int(raw.nightWithinHours, 0, 720);
+  if (nightWithinHours === null) return { ok: false, error: "Count night hours: 0 to 720 hours. 0 turns it off." };
   const modesRaw = raw.modes && typeof raw.modes === "object" ? (raw.modes as Record<string, unknown>) : {};
   const modes = { ...current.modes };
   for (const m of MARKETS) {
@@ -112,7 +123,7 @@ export function validateOfferSettings(raw: Record<string, unknown>, current: Off
     if (modesRaw[m] === "automatic" && !current.reviewed[m]) return { ok: false, error: `Review the ${MARKET_NAMES[m]} order and tap "Order reviewed" before switching it to Automatic.` };
     modes[m] = modesRaw[m] as Mode;
   }
-  return { ok: true, value: { ...current, headStartMin, windowMin, startDaysBefore, modes } };
+  return { ok: true, value: { ...current, headStartMin, windowMin, startDaysBefore, nightWithinHours, modes } };
 }
 
 const MARKET_NAMES: Record<Market, string> = { dallas: "Dallas", austin: "Austin", houston: "Houston", los_angeles: "Los Angeles" };
@@ -171,6 +182,33 @@ export function daytimeBetween(a: Date, b: Date, tz: string): number {
     t = zonedInstant(addDays(day, 1), START, tz);
   }
   return Math.round(total / 60_000);
+}
+
+// ----- Which clock a run uses -----
+
+export type Clock = "daytime" | "all_hours";
+export const CLOCKS: Clock[] = ["daytime", "all_hours"];
+/** Admins and managers, on the Team tab. */
+export const CLOCK_LABEL: Record<Clock, string> = {
+  daytime: "Daytime clock: the head start and the window count 9 AM to 8 PM only.",
+  all_hours: "Every hour counts, day and night: the event is soon, so the next person is texted on the real clock.",
+};
+
+/** Every hour counts when the event starts within `withinHours` of `start` (offers starting); 0 is off. */
+export function clockFor(eventStart: Date | null, start: Date, withinHours: number): Clock {
+  if (withinHours <= 0 || !eventStart) return "daytime";
+  return eventStart.getTime() - start.getTime() <= withinHours * 3_600_000 ? "all_hours" : "daytime";
+}
+
+/** `minutes` after `at` on the given clock. */
+export function addOnClock(at: Date, minutes: number, tz: string, clock: Clock): Date {
+  return clock === "all_hours" ? new Date(at.getTime() + Math.max(0, minutes) * 60_000) : addDaytime(at, minutes, tz);
+}
+
+/** Minutes between two instants on the given clock (0 when b is before a). */
+export function minutesOnClock(a: Date, b: Date, tz: string, clock: Clock): number {
+  if (clock === "daytime") return daytimeBetween(a, b, tz);
+  return b <= a ? 0 : Math.round((b.getTime() - a.getTime()) / 60_000);
 }
 
 // ----- Who is eligible -----
@@ -278,19 +316,19 @@ export interface Planned extends Ranked {
   dueWideAt: Date | null; // while two or more spots are open
 }
 
-function stagger(groups: Ranked[][], start: Date, s: Pick<OfferSettings, "headStartMin" | "windowMin">, tz: string): Map<string, Date> {
+function stagger(groups: Ranked[][], start: Date, s: Pick<OfferSettings, "headStartMin" | "windowMin">, tz: string, clock: Clock): Map<string, Date> {
   const out = new Map<string, Date>();
   let groupStart = start;
   let first = true;
   for (const g of groups) {
     if (g.length === 0) continue;
     // The very first offer goes the moment offers start, at any hour; the head
-    // starts and windows after it count daytime only.
-    g.forEach((p, i) => out.set(p.staffId, first && i === 0 ? start : addDaytime(groupStart, i * s.headStartMin, tz)));
+    // starts and windows after it count on the run's clock.
+    g.forEach((p, i) => out.set(p.staffId, first && i === 0 ? start : addOnClock(groupStart, i * s.headStartMin, tz, clock)));
     first = false;
     // The next group starts when this group's window ends, and never before the
     // last person here had their head start.
-    groupStart = addDaytime(groupStart, Math.max(s.windowMin, g.length * s.headStartMin), tz);
+    groupStart = addOnClock(groupStart, Math.max(s.windowMin, g.length * s.headStartMin), tz, clock);
   }
   return out;
 }
@@ -301,11 +339,11 @@ function stagger(groups: Ranked[][], start: Date, s: Pick<OfferSettings, "headSt
  * spots open one tier wider from the start: Top and Core go out together in
  * order, then Developing when that window ends.
  */
-export function planTimes(order: Ranked[], start: Date, spots: number, s: Pick<OfferSettings, "headStartMin" | "windowMin">, tz: string): Planned[] {
+export function planTimes(order: Ranked[], start: Date, spots: number, s: Pick<OfferSettings, "headStartMin" | "windowMin">, tz: string, clock: Clock = "daytime"): Planned[] {
   const sorted = [...order].sort((a, b) => a.grp - b.grp || a.rank - b.rank);
   const by = (g: Group) => sorted.filter((p) => p.grp === g);
-  const narrow = stagger([by(0), by(1), by(2)], start, s, tz);
-  const wide = spots >= 2 ? stagger([[...by(0), ...by(1)], by(2)], start, s, tz) : null;
+  const narrow = stagger([by(0), by(1), by(2)], start, s, tz, clock);
+  const wide = spots >= 2 ? stagger([[...by(0), ...by(1)], by(2)], start, s, tz, clock) : null;
   return sorted.map((p) => {
     const dueAt = narrow.get(p.staffId)!;
     const w = wide?.get(p.staffId) ?? null;
@@ -340,9 +378,9 @@ export function nextUp<T extends { status: string; due_at: string; due_wide_at?:
   return best;
 }
 
-/** After a pause, every offer not yet sent moves later by the daytime the pause took. */
-export function shiftForPause(due: string, pausedDaytimeMin: number, tz: string): string {
-  return addDaytime(new Date(due), pausedDaytimeMin, tz).toISOString();
+/** After a pause, every offer not yet sent moves later by the time the pause took, on the run's clock. */
+export function shiftForPause(due: string, pausedMin: number, tz: string, clock: Clock = "daytime"): string {
+  return addOnClock(new Date(due), pausedMin, tz, clock).toISOString();
 }
 
 // ----- When someone requests the shift -----

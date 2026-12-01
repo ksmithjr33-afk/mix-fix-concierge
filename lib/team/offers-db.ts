@@ -35,12 +35,14 @@ import { datesOffOn, eventDayOf } from "@/lib/team/availability-db";
 import { certIssues, certsEnforced } from "@/lib/team/certs-db";
 import { lockMileage, rateForRequest } from "@/lib/team/pay-db";
 import { claimNotice } from "@/lib/team/clock-db";
-import { eventSchedule, isWeddingEvent, shortDate, todayIn } from "@/lib/team/time";
+import { eventSchedule, isWeddingEvent, shortDate, todayIn, zonedInstant } from "@/lib/team/time";
 import { gotShiftText, inQuietHours, overlaps, shiftSummary, workWindow, type ShiftSummary } from "@/lib/team/shifts";
 import { isAdminRole, isFullAdmin } from "@/lib/team/roles";
 import { SAME_DAY_ERROR, sameDayOn } from "@/lib/team/same-day-db";
 import { bartendersFix, bookedBartenders } from "@/lib/team/staffing-fix";
 import {
+  CLOCK_LABEL,
+  CLOCKS,
   GROUP_LABEL,
   OFFER_DEFAULTS,
   SAME_DAY_REASON,
@@ -67,7 +69,10 @@ import {
   shiftForPause,
   skipReason,
   validateOfferSettings,
+  clockFor,
+  minutesOnClock,
   type Busy,
+  type Clock,
   type EventFit,
   type Group,
   type OfferSettings,
@@ -98,6 +103,7 @@ export interface RunRow {
   ended_by_name: string | null;
   alerted_at: string | null;
   alert_reason: string | null;
+  clock?: Clock | null; // the clock it started with (20270110_offer_clock.sql); null before the migration
 }
 
 export interface StepRow {
@@ -253,6 +259,23 @@ export function eventFit(session: SessionRow): EventFit {
   };
 }
 
+/** When the event starts: the bar service start, else midnight of the event day. */
+export function eventStartOf(session: SessionRow): Date | null {
+  const s = eventSchedule(eventData(session));
+  return s.start ?? (s.day ? zonedInstant(s.day, 0, s.tz) : null);
+}
+
+/**
+ * The clock a run uses: the one saved when it started, or (before the
+ * migration) worked out again from when it started, so it never changes
+ * while offers run.
+ */
+export async function runClock(run: RunRow, session: SessionRow | null): Promise<Clock> {
+  if (run.clock && CLOCKS.includes(run.clock)) return run.clock;
+  if (!session) return "daytime";
+  return clockFor(eventStartOf(session), new Date(run.started_at), (await offerSettings()).nightWithinHours);
+}
+
 function dateOf(session: SessionRow): string {
   return shortDate(eventSchedule(eventData(session)).day) || "the event";
 }
@@ -302,25 +325,24 @@ export async function busyFor(session: SessionRow, staffIds: string[], now: Date
 
 export async function createRun(
   session: SessionRow,
-  o: { spots: number; teamApproved: boolean; by: StaffMember | null; how: "admin" | "automatic"; planned: Planned[]; now: Date; sameDay?: { staffId: string; grp: Group; rank: number }[] }
+  o: { spots: number; teamApproved: boolean; by: StaffMember | null; how: "admin" | "automatic"; planned: Planned[]; now: Date; clock?: Clock; sameDay?: { staffId: string; grp: Group; rank: number }[] }
 ): Promise<Result<{ run: RunRow }>> {
   const market = sessionMarket(session);
   if (!market) return fail("Set the event's market first.");
-  const { data, error } = await supabase
-    .from("offer_runs")
-    .insert({
-      session_id: session.id,
-      market,
-      spots: o.spots,
-      status: "running",
-      team_approved: o.teamApproved,
-      started_by: o.by?.id ?? null,
-      started_by_name: o.by?.name ?? "Automatic",
-      started_how: o.how,
-      started_at: o.now.toISOString(),
-    })
-    .select("*")
-    .single();
+  const row = {
+    session_id: session.id,
+    market,
+    spots: o.spots,
+    status: "running",
+    team_approved: o.teamApproved,
+    started_by: o.by?.id ?? null,
+    started_by_name: o.by?.name ?? "Automatic",
+    started_how: o.how,
+    started_at: o.now.toISOString(),
+  };
+  let { data, error } = await supabase.from("offer_runs").insert({ ...row, clock: o.clock ?? "daytime" }).select("*").single();
+  // Before 20270110_offer_clock.sql there is no clock column: start anyway (runClock works it out from started_at).
+  if (error && /clock/i.test(error.message)) ({ data, error } = await supabase.from("offer_runs").insert(row).select("*").single());
   if (error || !data) return fail(/duplicate|unique/i.test(error?.message ?? "") ? "Offers are already running for this event." : "Could not start offers. Try again.", error ? 409 : 500);
   const run = data as RunRow;
   const stepRows: Record<string, unknown>[] = [
@@ -639,16 +661,17 @@ export async function pauseRun(admin: StaffMember, runId: unknown, now: Date = n
   return { ok: true };
 }
 
-/** Resume: every offer not sent yet moves later by the daytime the pause took. */
+/** Resume: every offer not sent yet moves later by the time the pause took, on the run's clock. */
 export async function resumeRun(admin: StaffMember, runId: unknown, now: Date = now0()): Promise<Result> {
   const r = await adminRun(admin, runId);
   if (!r.ok) return r;
   if (r.run.status !== "paused") return fail("These offers are not paused.");
   const tz = marketTz(r.run.market);
-  const paused = r.run.paused_at ? daytimeBetween(new Date(r.run.paused_at), now, tz) : 0;
+  const clock = await runClock(r.run, await getTeamSession(r.run.session_id));
+  const paused = r.run.paused_at ? minutesOnClock(new Date(r.run.paused_at), now, tz, clock) : 0;
   if (paused > 0) {
     for (const s of (await stepsOf(r.run.id)).filter((x) => x.status === "planned")) {
-      await updateStep(s.id, { due_at: shiftForPause(s.due_at, paused, tz), due_wide_at: s.due_wide_at ? shiftForPause(s.due_wide_at, paused, tz) : null });
+      await updateStep(s.id, { due_at: shiftForPause(s.due_at, paused, tz, clock), due_wide_at: s.due_wide_at ? shiftForPause(s.due_wide_at, paused, tz, clock) : null });
     }
   }
   await updateRun(r.run.id, { status: "running", paused_at: null });
@@ -814,6 +837,8 @@ export interface StepView {
 
 export interface RunView {
   run: RunRow;
+  clock: Clock;
+  clockLabel: string;
   open: number;
   steps: StepView[];
   next: { name: string; at: string } | null;
@@ -852,8 +877,11 @@ export async function runView(viewer: StaffMember, sessionId: string, now: Date 
       };
     });
   const n = LIVE.includes(run.status) && run.status === "running" ? nextUp(steps, open, now) : null;
+  const clock = await runClock(run, await getTeamSession(sessionId));
   return {
     run,
+    clock,
+    clockLabel: CLOCK_LABEL[clock],
     open,
     steps: views,
     next: n ? { name: people.get(n.step.staff_id)?.name ?? "", at: n.at.toISOString() } : null,

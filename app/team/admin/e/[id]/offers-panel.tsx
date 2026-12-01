@@ -77,6 +77,7 @@ export default function OffersPanel({ sessionId, data }: { sessionId: string; da
             Started {run.startedAt} by {run.run.started_by_name ?? "an admin"}. {run.open} of {run.run.spots} {run.run.spots === 1 ? "spot" : "spots"} open.
             {run.run.alerted_at ? ` Admins were texted: ${run.run.alert_reason}.` : ""}
           </p>
+          <p className="text-sm text-[#6B5D52]" data-offer-clock={run.clock}>{run.clockLabel}</p>
           {run.next && (
             <p className="text-[15px] text-[#2C2420]">
               Next: <strong>{run.next.name}</strong> at {run.nextAt}
@@ -153,6 +154,7 @@ export default function OffersPanel({ sessionId, data }: { sessionId: string; da
               <p className="text-sm text-[#6B5D52]">
                 Planned order for {data.plan.spots} open {data.plan.spots === 1 ? "spot" : "spots"} if sent now. Each request holds a spot until you approve or pass.
               </p>
+              <p className="text-sm text-[#6B5D52]" data-offer-clock={data.plan.clock}>{data.plan.clockLabel}</p>
               <ol className="divide-y divide-[#DDD5CC]">
                 {data.plan.order.map((o) => (
                   <li key={o.staffId} className="py-1.5 flex flex-wrap items-center gap-2">

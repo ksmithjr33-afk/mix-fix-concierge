@@ -602,4 +602,81 @@ check("No text to staff names the reason, the order, or anyone else", sdStaffTex
 const sdPanelSrc = (await import("node:fs")).readFileSync(new URL("../app/team/admin/e/[id]/offers-panel.tsx", import.meta.url), "utf8");
 check("The greyed lines live on the admin Team tab only", sdPanelSrc.includes("Already on an event that day") && sdPanelSrc.includes("opacity-60"));
 
+// ===== 17. Two clocks: night hours count for last minute events =====
+const H = 3_600_000;
+const evStart = at(addDays(MON, 3), 18); // Thursday 6:00 PM
+check("Within 72 hours of the start: every hour counts", of.clockFor(evStart, new Date(evStart.getTime() - 71 * H), 72) === "all_hours" && of.clockFor(evStart, new Date(evStart.getTime() - 72 * H), 72) === "all_hours");
+check("More than 72 hours out: the daytime clock", of.clockFor(evStart, new Date(evStart.getTime() - 73 * H), 72) === "daytime");
+check("0 turns it off; no start time means the daytime clock", of.clockFor(evStart, new Date(evStart.getTime() - H), 0) === "daytime" && of.clockFor(null, T0, 72) === "daytime");
+const nightAll = of.planTimes([R("t1", 0, 1), R("t2", 0, 2), R("c1", 1, 1)], at(MON, 2), 1, S, CT, "all_hours");
+check("Every hour: started at 2:00 AM, rank 2 at 2:30 AM, Core when the 3 hour window ends at 5:00 AM", local(due(nightAll, "t1").dueAt) === "Mon 02:00" && local(due(nightAll, "t2").dueAt) === "Mon 02:30" && local(due(nightAll, "c1").dueAt) === "Mon 05:00");
+const nightDay = of.planTimes([R("t1", 0, 1), R("t2", 0, 2), R("c1", 1, 1)], at(MON, 2), 1, S, CT, "daytime");
+check("Daytime clock, same start: rank 2 at 9:30 AM, Core at 12:00 PM, exactly as before", local(due(nightDay, "t2").dueAt) === "Mon 09:30" && local(due(nightDay, "c1").dueAt) === "Mon 12:00");
+check("Daytime is still the default clock", JSON.stringify(of.planTimes([R("t1", 0, 1), R("t2", 0, 2)], at(MON, 22), 1, S, CT)) === JSON.stringify(of.planTimes([R("t1", 0, 1), R("t2", 0, 2)], at(MON, 22), 1, S, CT, "daytime")));
+check("A pause on the every hour clock moves offers by real minutes", of.shiftForPause(at(MON, 23).toISOString(), 60, CT, "all_hours") === at(addDays(MON, 1), 0).toISOString() && of.minutesOnClock(at(MON, 22), at(addDays(MON, 1), 2), CT, "all_hours") === 240 && of.minutesOnClock(at(MON, 22), at(addDays(MON, 1), 2), CT, "daytime") === 0);
+check("Setting: default 72, saved settings without it read 72", of.OFFER_DEFAULTS.nightWithinHours === 72 && of.readOfferSettings({}).nightWithinHours === 72 && of.readOfferSettings({ nightWithinHours: "x" }).nightWithinHours === 72);
+const nightBase = { headStartMin: 30, windowMin: 180, startDaysBefore: 30 };
+const n0 = of.validateOfferSettings({ ...nightBase, nightWithinHours: 0 }, defaults);
+const n48 = of.validateOfferSettings({ ...nightBase, nightWithinHours: "48" }, defaults);
+const nBad = [of.validateOfferSettings({ ...nightBase, nightWithinHours: -1 }, defaults), of.validateOfferSettings({ ...nightBase, nightWithinHours: 721 }, defaults), of.validateOfferSettings({ ...nightBase, nightWithinHours: 2.5 }, defaults)];
+check("Setting: 0 and 48 save; below 0, above 720 or a fraction is refused", n0.ok && n0.value.nightWithinHours === 0 && n48.ok && n48.value.nightWithinHours === 48 && nBad.every((r) => !r.ok && r.error === "Count night hours: 0 to 720 hours. 0 turns it off."));
+const nKeep = of.validateOfferSettings({ ...nightBase, modes: { dallas: "off" } }, { ...defaults, nightWithinHours: 24 });
+check("Setting: the market mode buttons (which leave it out) keep what is saved", nKeep.ok && nKeep.value.nightWithinHours === 24);
+check("No hyphens in the clock labels", Object.values(of.CLOCK_LABEL).every((l) => !l.includes("-")));
+
+// A last minute event: 44 hours out when offers start at 10:00 PM Monday.
+reset([ev("soon48", addDays(MON, 2))]);
+const MON10PM = at(MON, 22);
+const p48 = await sodb.planFor(sess("soon48"), asStaff(admin), MON10PM);
+check("Team tab planned list: the every hour clock, named", p48.clock === "all_hours" && p48.clockLabel === of.CLOCK_LABEL.all_hours);
+await sodb.startOffers(asStaff(admin), sess("soon48"), MON10PM);
+check("The run saves the clock it started with", run("soon48").clock === "all_hours");
+check("Rank 2 is due 30 real minutes later, at 10:30 PM", local(new Date(stepFor("soon48", "t2").due_at as string)) === "Mon 22:30");
+await odb.advanceOffers(at(MON, 22, 31));
+check("...and is texted at 10:31 PM, not the next morning", stepFor("soon48", "t2").status === "sent" && textsTo(t2).length === 1);
+await odb.advanceOffers(at(addDays(MON, 1), 1, 1));
+check("Core starts when the 3 hour window ends, at 1:00 AM", stepFor("soon48", "c1").status === "sent" && local(new Date(stepFor("soon48", "c1").due_at as string)) === "Tue 01:00");
+const v48 = await odb.runView(asStaff(admin), "soon48", at(addDays(MON, 1), 1, 1));
+check("The running offers show the clock too", v48!.clock === "all_hours" && v48!.clockLabel === of.CLOCK_LABEL.all_hours);
+await odb.respondToOffer(stepFor("soon48", "t1").id as string, asStaff(t1), "accept", at(addDays(MON, 1), 1, 5));
+texts.length = 0;
+await odb.advanceOffers(at(addDays(MON, 1), 5));
+check("The 2 hour admin nudge stays daytime only, even on the every hour clock", !textsTo(admin).some((x) => x.message.startsWith("Still waiting:")));
+await odb.advanceOffers(at(addDays(MON, 1), 11, 1));
+check("...it goes 2 daytime hours in, at 11:00 AM", textsTo(admin).some((x) => x.message.startsWith("Still waiting:")));
+// Turned off: the same event uses the daytime clock.
+reset([ev("soon0", addDays(MON, 2))]);
+db.team_settings.push({ key: "ranked_offers", value: { ...of.OFFER_DEFAULTS, nightWithinHours: 0 } });
+const p0 = await sodb.planFor(sess("soon0"), asStaff(admin), MON10PM);
+check("With the setting at 0, a last minute event keeps the daytime clock", p0.clock === "daytime" && local(p0.planned.find((x) => x.staffId === "t2")!.dueAt) === "Tue 09:30");
+// More than 72 hours out: exactly as before.
+reset([ev("far5", addDays(MON, 5))]);
+const pFar = await sodb.planFor(sess("far5"), asStaff(admin), MON10PM);
+check("More than 72 hours out: the daytime clock, rank 2 at 9:30 AM", pFar.clock === "daytime" && pFar.clockLabel === of.CLOCK_LABEL.daytime && local(pFar.planned.find((x) => x.staffId === "t2")!.dueAt) === "Tue 09:30");
+
+// Crossing the line while offers run: it keeps the clock it started with.
+reset([ev("cross", addDays(MON, 3))]); // Thursday 6:00 PM: 80 hours after Monday 10:00 AM
+await sodb.startOffers(asStaff(admin), sess("cross"), T0);
+check("Started 80 hours out: the daytime clock", run("cross").clock === "daytime");
+const c1Due = stepFor("cross", "c1").due_at as string;
+await odb.pauseRun(asStaff(admin), run("cross").id, at(MON, 10, 5));
+await odb.resumeRun(asStaff(admin), run("cross").id, at(addDays(MON, 1), 9)); // now 57 hours out
+check("Resumed inside 72 hours: still the daytime clock, so the pause moves offers by daytime minutes only", new Date(stepFor("cross", "c1").due_at as string).getTime() === of.addDaytime(new Date(c1Due), 595, CT).getTime());
+check("A new plan for the same event would use the every hour clock now", (await sodb.planFor(sess("cross"), asStaff(admin), at(addDays(MON, 1), 9))).clock === "all_hours");
+check("The running offers still say daytime", (await odb.runView(asStaff(admin), "cross", at(addDays(MON, 1), 9)))!.clock === "daytime");
+delete (run("cross") as Record<string, unknown>).clock;
+check("Before the migration (no clock saved): worked out from when offers started, still daytime", (await odb.runView(asStaff(admin), "cross", at(addDays(MON, 1), 9)))!.clock === "daytime");
+// Core's moved time on the daytime clock is Tuesday 11:55 AM (13:00 Monday plus 595 daytime minutes).
+await odb.advanceOffers(at(addDays(MON, 1), 11, 50));
+check("Nothing goes out early on the real clock: Core still waits at 11:50 AM", stepFor("cross", "c1").status === "planned" && local(new Date(stepFor("cross", "c1").due_at as string)) === "Tue 11:55");
+await odb.advanceOffers(at(addDays(MON, 1), 11, 56));
+check("...and goes at its daytime time", stepFor("cross", "c1").status === "sent");
+
+const fsSrc = (p: string) => (globalThis as { __fs?: typeof import("node:fs") }).__fs!.readFileSync(new URL(`../${p}`, import.meta.url), "utf8");
+(globalThis as { __fs?: unknown }).__fs = await import("node:fs");
+const boardSrc = fsSrc("app/team/admin/scorecard/offers/offer-board.tsx");
+check('The Offer settings page has "Count night hours when the event is within this many hours"', boardSrc.includes("Count night hours when the event is within this many hours") && boardSrc.includes("nightWithinHours: Number(nightWithinHours)") && boardSrc.includes("0 turns it off"));
+check("The Team tab shows the clock on the planned list and on running offers", (fsSrc("app/team/admin/e/[id]/offers-panel.tsx").match(/data-offer-clock/g) ?? []).length === 2);
+check("The migration adds the clock column", /add column if not exists clock text/.test(fsSrc("supabase/migrations/20270110_offer_clock.sql")));
+
 done("offers");
