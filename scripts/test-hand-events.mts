@@ -201,11 +201,15 @@ check("The Big Day Bar is for weddings only", bad({ package: "The Big Day Bar", 
 check("Price fields are optional", bad({}) === "" && bad({ total: "$1,749" }) === "" && bad({ total: "lots" }).includes("amounts"));
 
 // ----- Package rules for drinks, the same as the concierge -----
-const GRAT = { booked_on: "2026-11-01" }; // retired packages are on the gratuity model only
-check("Essentials Bar: a classic is not on its menu", bad({ ...GRAT, package: "Essentials Bar", drinks: [{ key: "classic:Old Fashioned" }] }).includes("not on the Essentials Bar menu"));
-check("Essentials Bar: no mocktails", bad({ ...GRAT, package: "Essentials Bar", drinks: [{ name: "Fizz", ingredients: "soda", is_mocktail: true }] }).includes("Mocktails are only"));
+// Retired packages (gratuity events only) are no longer offered in Add event; their drink rules still hold for saved events.
+const gratDrinks = (pkg: string, drinks: unknown[]) => {
+  const r = manual.cleanDrinks(drinks, pkg, "gratuity");
+  return r.ok ? "" : r.error;
+};
+check("Essentials Bar: a classic is not on its menu", gratDrinks("Essentials Bar", [{ key: "classic:Old Fashioned" }]).includes("not on the Essentials Bar menu"));
+check("Essentials Bar: no mocktails", gratDrinks("Essentials Bar", [{ name: "Fizz", ingredients: "soda", is_mocktail: true }]).includes("Mocktails are only"));
 check("Full Bar: a mocktail is fine", bad({ drinks: [{ name: "Fizz", ingredients: "4 oz soda\n1 oz lime juice", is_mocktail: true }] }) === "");
-check("Beer and Wine: no signature drinks", bad({ ...GRAT, package: "Beer and Wine", drinks: [{ key: "craft:French Martini" }] }).includes("no signature drinks"));
+check("Beer and Wine: no signature drinks", gratDrinks("Beer and Wine", [{ key: "craft:French Martini" }]).includes("no signature drinks"));
 check("The Big Day Bar: at most 2 plus 3 more", bad({ package: "The Big Day Bar", event_type: "Wedding", drinks: Array(6).fill({ key: "craft:French Martini" }) }).includes("at most 5"));
 const dive = manual.cleanManualEvent(form({ package: "Dive Bar", drinks: [{ key: "craft:French Martini" }] }), today2);
 check("Dive Bar gets its set menu of five, whatever was picked", dive.ok && (dive.value.eventData.signature_drinks as { name: string }[]).map((d) => d.name).join() === "Margarita,Old Fashioned,Cosmopolitan,Lemon Drop,Moscow Mule" && dive.value.eventData.dive_set_menu === true);
@@ -218,17 +222,14 @@ check("The craft menu is read from the concierge's menu text", catalog.craftDrin
     const c = manual.cleanManualEvent(form(extra), today2);
     return c.ok ? c.value.pricingModel : `error: ${c.error}`;
   };
-  check("Booked on November 23, 2026 defaults to the gratuity model", model({ booked_on: "2026-11-23" }) === "gratuity");
-  check("Booked on November 24, 2026 defaults to the service fee model", model({ booked_on: "2026-11-24" }) === "service_fee");
-  check("No booked on date: today, so the service fee model", model({}) === "service_fee");
-  check("The admin can pick the gratuity model on a new booking", model({ booked_on: "2026-11-24", pricing_model: "gratuity" }) === "gratuity");
-  check("The admin can pick the service fee model on an old booking", model({ booked_on: "2026-10-01", pricing_model: "service_fee" }) === "service_fee");
+  check("Booked on November 23, 2026 or earlier: still the service fee model", model({ booked_on: "2026-11-23" }) === "service_fee" && model({ booked_on: "2026-09-01" }) === "service_fee");
+  check("Booked on November 24, 2026: the service fee model", model({ booked_on: "2026-11-24" }) === "service_fee");
+  check("No booked on date: today, the service fee model", model({}) === "service_fee");
+  check("A pricing_model sent is ignored: nobody picks a model", model({ booked_on: "2026-11-24", pricing_model: "gratuity" }) === "service_fee" && model({ pricing_model: "flat" }) === "service_fee");
   check("A future booked on date is refused", String(model({ booked_on: addDays(today2, 1) })).includes("future"));
   check("A bad booked on date is refused", String(model({ booked_on: "2026-13-40" })).includes("booked on"));
-  check("A made up model is refused", String(model({ pricing_model: "flat" })).includes("pricing model"));
-  check("Beer and Wine is not a service fee package", String(model({ package: "Beer and Wine", drinks: [] })).includes("service fee model package"));
-  check("Bartender Only is a service fee package", model({ package: "Bartender Only", drinks: [] }) === "service_fee");
-  check("Bartender Only is not offered on the gratuity model", String(model({ booked_on: "2026-11-01", package: "Bartender Only", drinks: [] })).includes("Pick a package"));
+  check("Beer and Wine is not offered", String(model({ package: "Beer and Wine", drinks: [] })).includes("Pick a package"));
+  check("Bartender Only is offered, on the service fee model, whatever the booked on date", model({ package: "Bartender Only", drinks: [] }) === "service_fee" && model({ booked_on: "2026-11-01", package: "Bartender Only", drinks: [] }) === "service_fee");
 
   const sfPrice = manualDb.bookedPrice({ total: "1500", addons_total: "300", deposit_paid: "250" }, "service_fee", "Full Bar", "2026-11-24T12:00:00Z");
   check("Service fee model price: the fee is carved out of the total less add ons", sfPrice?.pricing_model === "service_fee" && sfPrice.total === 1500 && sfPrice.addons_total === 300 && sfPrice.package_price === 1000 && sfPrice.service_fee === 200 && sfPrice.gratuity === null, JSON.stringify(sfPrice));
@@ -244,13 +245,12 @@ check("The craft menu is read from the concierge's menu text", catalog.craftDrin
   check("Saved: the model is on event_data for the shopping lists", sfRow?.event_data?.pricing_model === "service_fee");
   check("Saved: the booked price is split on the service fee model", (sfRow?.booked_price as Record<string, unknown>)?.service_fee === 100);
   reset();
-  const old = await manualDb.addManualEvent(admin, form({ booked_on: "2026-09-01" }));
+  const old = await manualDb.addManualEvent(admin, form({ booked_on: "2026-09-01", total: "1200" }));
   const oldRow = old.ok ? session(old.id) : undefined;
-  check("Saved: an old booking is on the gratuity model", oldRow?.pricing_model === "gratuity" && oldRow?.booked_on === "2026-09-01");
+  check("Saved: an old booked on date is still on the service fee model, the date kept", oldRow?.pricing_model === "service_fee" && oldRow?.booked_on === "2026-09-01" && oldRow?.event_data?.pricing_model === "service_fee");
+  check("Saved: the tip jar is stored, Yes by default", oldRow?.tip_jar === true);
 
-  check("Saved: the gratuity model stores no tip jar on the session", oldRow !== undefined && !("tip_jar" in oldRow) && (oldRow.booked_price as Record<string, unknown> | undefined)?.service_fee === undefined);
-
-  // Edit event: Booked on and the model.
+  // The model change (the Business tab link) moves the money like the old switch.
   const bm = await import("../lib/booking-model-db.ts");
   const who = { id: admin.id, name: "Kenneth" };
   const before = { package_type: "Full Bar", pricing_model: "gratuity" as const, booked_price: { total: 1200, package_price: 1000, gratuity: 200, addons_total: 0 } as never };
@@ -263,27 +263,34 @@ check("The craft menu is read from the concierge's menu text", catalog.craftDrin
 
   const id = oldRow?.id as string;
   const today3 = today2;
-  const sameModel = await bm.setBookedOnAndModel(id, { booked_on: "2026-09-02", pricing_model: "gratuity" }, who, today3);
-  check("Edit event: a new booked on date saves without changing the model", sameModel.ok && !sameModel.changedModel && session(id)?.booked_on === "2026-09-02" && session(id)?.pricing_model === "gratuity");
-  const moved = await bm.setBookedOnAndModel(id, { booked_on: "2026-11-24", pricing_model: "service_fee" }, who, today3);
-  check("Edit event: changing the model saves it, on event_data too", moved.ok && moved.changedModel && session(id)?.pricing_model === "service_fee" && session(id)?.event_data?.pricing_model === "service_fee");
-  check("Edit event: a future booked on date is refused", !(await bm.setBookedOnAndModel(id, { booked_on: addDays(today3, 2), pricing_model: "gratuity" }, who, today3)).ok);
-  check("Edit event: a model is required", !(await bm.setBookedOnAndModel(id, { booked_on: "2026-11-01" }, who, today3)).ok);
+  const dayOnly = await bm.setBookedOnAndModel(id, { booked_on: "2026-09-02" }, who, today3);
+  check("Edit event: a new booked on date saves without changing the model", dayOnly.ok && !dayOnly.changedModel && session(id)?.booked_on === "2026-09-02" && session(id)?.pricing_model === "service_fee");
+  const oldDay = await bm.setBookedOnAndModel(id, { booked_on: "2026-10-01" }, who, today3);
+  check("Edit event: a booked on date before November 24, 2026 never moves the model", oldDay.ok && !oldDay.changedModel && session(id)?.pricing_model === "service_fee");
+  check("Edit event: a future booked on date is refused", !(await bm.setBookedOnAndModel(id, { booked_on: addDays(today3, 2) }, who, today3)).ok);
+  check("Nothing to save is refused", !(await bm.setBookedOnAndModel(id, {}, who, today3)).ok);
   db.sessions!.find((s: Record<string, unknown>) => s.id === id)!.price_check = { reason: "x", at: "y" };
-  await bm.setBookedOnAndModel(id, { pricing_model: "service_fee" }, who, today3);
-  check("Edit event: picking the model clears Price needs a check", session(id)?.price_check === null);
+  await bm.setBookedOnAndModel(id, { booked_on: "2026-10-02" }, who, today3);
+  check("Edit event: saving the booked on date leaves Price needs a check alone", (session(id)?.price_check as { reason?: string } | null)?.reason === "x");
+  const moved = await bm.setBookedOnAndModel(id, { pricing_model: "gratuity" }, who, today3);
+  check("Business tab Change: to the gratuity model, the total kept, the fee cleared, on event_data too, the flag cleared", moved.ok && moved.changedModel && session(id)?.pricing_model === "gratuity" && session(id)?.event_data?.pricing_model === "gratuity" && (session(id)?.booked_price as Record<string, unknown>)?.total === 1200 && (session(id)?.booked_price as Record<string, unknown>)?.service_fee === null && session(id)?.price_check === null);
+  const movedBack = await bm.setBookedOnAndModel(id, { pricing_model: "service_fee" }, who, today3);
+  check("Business tab Change: back to the service fee model, the fee carved out again", movedBack.ok && movedBack.changedModel && session(id)?.pricing_model === "service_fee" && (session(id)?.booked_price as Record<string, unknown>)?.service_fee === 200);
+  check("A made up model is refused", !(await bm.setBookedOnAndModel(id, { pricing_model: "flat" }, who, today3)).ok);
 
   const bmRoute = await import("../app/api/team/admin/booking-model/route.ts");
   signIn("bart-1", "bart-token-2");
   const r403 = await bmRoute.POST(new Request("http://x/api/team/admin/booking-model", { method: "POST", body: JSON.stringify({ sessionId: id, pricing_model: "gratuity" }) }));
-  check("Edit event: only admins can change the model", r403.status === 403);
+  check("Only admins can change the model", r403.status === 403);
 
   const ui = src("app/team/admin/e/[id]/booking-model.tsx");
-  check("Edit event: changing the model asks first and says staff pay and the price breakdown will change", ui.includes("window.confirm(") && ui.includes("Staff pay and the price breakdown will change."));
-  check("Edit event: a new booked on date sets the default model", ui.includes("setPick(defaultModelFor(e.target.value))") && ui.includes('"2026-11-23"'));
+  check("Edit event: Booked on only, no pricing model field, the model never sent", ui.includes('htmlFor="bm-day"') && !ui.includes("bm-model") && !ui.includes("pricing_model") && !ui.includes("2026-11-23"));
+  const link = src("app/team/admin/e/[id]/pricing-model-link.tsx");
+  check("Business tab: a small \"Pricing model: Service fee. Change\" link that asks first and says staff pay and the price breakdown will change", link.includes("Pricing model: {NAME[model]}.") && link.includes('service_fee: "Service fee"') && link.includes(">Change<") === false && link.includes('"Change"') && link.includes("window.confirm(") && link.includes("Staff pay and the price breakdown will change.") && link.includes("pricing_model: other"));
+  const mgrPage = src("app/team/admin/e/[id]/page.tsx");
+  check("Business tab: the link is for full admins only", mgrPage.includes("isFullAdmin(me.role) ? <PricingModelLink"));
   const form2 = src("app/team/admin/events/new/add-event-form.tsx");
-  check("Add event form: Booked on and Pricing model fields", form2.includes('label="Booked on"') && form2.includes('label="Pricing model"') && form2.includes('"2026-11-23"'));
-  check("Add event form: the service fee model shows its own packages and no gratuity field", form2.includes("sfPackages") && form2.includes('model === "service_fee" ? (') && form2.includes("Add ons inside the total"));
+  check("Add event form: Booked on kept, no Pricing model field, no gratuity field, add ons inside the total", form2.includes('label="Booked on"') && !form2.includes('label="Pricing model"') && !form2.includes("pricing_model") && !form2.includes("2026-11-23") && !form2.includes('label="Gratuity"') && form2.includes("Add ons inside the total"));
   const edit = await import("../lib/team/admin-edit.ts");
   check("Edit event: a service fee event offers Bartender Only, not Beer and Wine", edit.packageChoices("service_fee").includes("Bartender Only") && !edit.packageChoices("service_fee").includes("Beer and Wine") && edit.packageChoices("gratuity").includes("Beer and Wine"));
   check("Edit event: Bartender Only is refused on a gratuity event", !edit.cleanAdminEdit({ package: "Bartender Only" }, "Full Bar", "gratuity").ok && edit.cleanAdminEdit({ package: "Bartender Only" }, "Full Bar", "service_fee").ok);
@@ -299,7 +306,7 @@ check("The craft menu is read from the concierge's menu text", catalog.craftDrin
   };
   check("Tip jar: Yes by default on the service fee model", tip({ booked_on: "2026-11-24" }) === true);
   check("Tip jar: No when the admin picks No", tip({ booked_on: "2026-11-24", tip_jar: false }) === false && tip({ booked_on: "2026-11-24", tip_jar: "no" }) === false);
-  check("Tip jar: none on the gratuity model", tip({ booked_on: "2026-11-01", tip_jar: false }) === null);
+  check("Tip jar: asked on every new event, whatever the booked on date", tip({ booked_on: "2026-11-01", tip_jar: false }) === false && tip({ booked_on: "2026-11-01" }) === true);
   check("Tip jar: a made up answer is refused", String(tip({ booked_on: "2026-11-24", tip_jar: "maybe" })).includes("tip jar"));
   const ev = await import("../lib/team/event-view.ts");
   for (const [label, val, line] of [["Yes", true, ev.TIP_JAR_YES], ["No", false, ev.TIP_JAR_NO]] as const) {
@@ -314,7 +321,7 @@ check("The craft menu is read from the concierge's menu text", catalog.craftDrin
     check(`Tip jar ${label}: the booked price carries it too`, (prow?.booked_price as Record<string, unknown>)?.tip_jar === val && prow?.tip_jar === val);
   }
   const formSrc = src("app/team/admin/events/new/add-event-form.tsx");
-  check("Add event form: Tip jar Yes or No on service fee events, Yes by default", formSrc.includes('useState<"yes" | "no">("yes")') && formSrc.includes('{model === "service_fee" && (\n            <Field label="Tip jar"') && formSrc.includes('tip_jar: tipJar === "yes"'));
+  check("Add event form: Tip jar Yes or No on service fee events, Yes by default", formSrc.includes('useState<"yes" | "no">("yes")') && formSrc.includes('<Field label="Tip jar"') && formSrc.includes('tip_jar: tipJar === "yes"'));
 }
 
 // ----- Bartender Only on the service fee model is not for weddings -----

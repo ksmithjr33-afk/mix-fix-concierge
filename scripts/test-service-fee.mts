@@ -151,7 +151,9 @@ const base = {
   const mismatch = sf.splitWebhookMoney({ ...base, standardPriceCents: 199000 })!;
   check("Engine does not match standard_price: carved and flagged", mismatch.method === "carved" && /engine prices this at \$1,986/.test(mismatch.check ?? ""));
   const noStd = sf.splitWebhookMoney({ ...base, standardPriceCents: null })!;
-  check("No standard_price and no custom price: carved and flagged", noStd.method === "carved" && !!noStd.check);
+  check("No standard_price: the engine is checked against the total instead; one match splits like the engine, no flag", noStd.method === "engine" && noStd.check === null && noStd.packageCents === 157225 && noStd.feeCents === 31445);
+  const noStdOff = sf.splitWebhookMoney({ ...base, standardPriceCents: null, grandTotalCents: 250000 })!;
+  check("No standard_price and no engine match: the fee is carved out quietly, no flag (the pieces still equal the total)", noStdOff.method === "carved" && noStdOff.check === null && noStdOff.packageCents + noStdOff.feeCents + noStdOff.addonsCents === 250000);
   const badTotal = sf.splitWebhookMoney({ ...base, grandTotalCents: 210000 })!;
   check("Pieces more than $1 from the grand total: carved and flagged", badTotal.method === "carved" && !!badTotal.check);
   const penny = sf.splitWebhookMoney({ ...base, grandTotalCents: 203600 })!;
@@ -164,15 +166,9 @@ const base = {
 // ---------- which model ----------
 
 {
-  const m = pm.bookingPricingModel;
-  check("pricing_model \"service fee model\" → service fee", m({ pricingModel: "service fee model", hasStandardPrice: false, hasAddonsTotal: false }).model === "service_fee");
-  check("pricing_model \"gratuity model\" → gratuity, no check", (() => { const r = m({ pricingModel: "gratuity model", hasStandardPrice: true, hasAddonsTotal: false }); return r.model === "gratuity" && r.check === null; })());
-  check("No pricing_model but standard_price → service fee", m({ pricingModel: null, hasStandardPrice: true, hasAddonsTotal: false }).model === "service_fee");
-  check("No pricing_model but addons_total → service fee", m({ pricingModel: "", hasStandardPrice: false, hasAddonsTotal: true }).model === "service_fee");
-  const none = m({ pricingModel: "{{contact.pricing_model}}", hasStandardPrice: false, hasAddonsTotal: false });
-  check("None of the three → gratuity, flagged for a check", none.model === "gratuity" && none.check === pm.NO_MODEL_CHECK);
-  check("Booked on 2026-11-23 → gratuity, 2026-11-24 → service fee", pm.defaultModelForBookedOn("2026-11-23") === "gratuity" && pm.defaultModelForBookedOn("2026-11-24") === "service_fee");
   check("A session with no model is on the gratuity model", pm.sessionPricingModel({}) === "gratuity" && pm.sessionPricingModel({ pricing_model: "service_fee" }) === "service_fee");
+  check("The old no model flag is recognized, so it can be cleared", pm.isModelOnlyCheck(pm.NO_MODEL_CHECK) && !pm.isModelOnlyCheck("The engine prices this at $1,986.00, the booking says $1,990.00."));
+  check("Nothing decides the model from a booked on date any more", !("defaultModelForBookedOn" in pm) && !("bookingPricingModel" in pm));
 }
 
 // ---------- the wording and the old engine ----------
@@ -365,7 +361,7 @@ check("Gratuity model engine unchanged: Full 100/4 tip jar $1,749", old.priceEve
   check("Other service fee packages are untouched by the marker", email({ ...base, package: "Full Bar", pricing_model: "service_fee" }) === email({ ...base, package: "Full Bar" }));
 
   check("withPricingModel copies the session's model onto event_data", bo.withPricingModel({ a: 1 }, { pricing_model: "service_fee" }).pricing_model === "service_fee" && !("pricing_model" in bo.withPricingModel({ a: 1 }, null)));
-  check("The model reaches event_data on submission, on a model change, and on Price needs a check", src("lib/event-updates.ts").includes("withPricingModel(withHoursBooked(") && src("lib/booking-model-db.ts").includes("withPricingModel(session.event_data, { pricing_model: model })") && src("lib/price-check-db.ts").includes("event_data: withPricingModel(") && src("app/api/webhook/route.ts").includes("withPricingModel(teamEventData(body.eventData), sessionRow)"));
+  check("The model reaches event_data on submission and on a model change; Price needs a check never changes the model", src("lib/event-updates.ts").includes("withPricingModel(withHoursBooked(") && src("lib/booking-model-db.ts").includes("withPricingModel(session.event_data, { pricing_model: model })") && !src("lib/price-check-db.ts").includes("pricing_model: model") && src("app/api/webhook/route.ts").includes("withPricingModel(teamEventData(body.eventData), sessionRow)"));
 }
 
 // ----- Tip jar on the staff event page -----
@@ -465,7 +461,7 @@ check("Gratuity model engine unchanged: Full 100/4 tip jar $1,749", old.priceEve
   check("Add event: a craft drink is refused on the new Bartender Only", !craft.ok && /not on the Bartender Only menu/.test((craft as { error: string }).error));
   check("Add event: a custom drink or mocktail is refused on the new Bartender Only", !clean([{ name: "House Punch", ingredients: "2 oz rum" }], "service_fee").ok && !clean([{ name: "Virgin Mule", ingredients: "4 oz ginger beer", is_mocktail: true }], "service_fee").ok);
   check("Add event: legacy Bartender Only still takes craft and custom drinks", clean([{ key: "craft:French Martini" }, { name: "House Punch", ingredients: "2 oz rum" }], "gratuity").ok);
-  check("Add event page: service fee menus are built with the model", src("app/team/admin/events/new/page.tsx").includes('menusFor(SF_MANUAL_PACKAGES, "service_fee")') && src("app/team/admin/events/new/add-event-form.tsx").includes('(model === "service_fee" ? sfMenus : menus)[v.package]'));
+  check("Add event page: only the service fee menus, built with the model", src("app/team/admin/events/new/page.tsx").includes('SF_MANUAL_PACKAGES.map(') && src("app/team/admin/events/new/page.tsx").includes('pricingModel: "service_fee" as const') && !src("app/team/admin/events/new/page.tsx").includes("MANUAL_PACKAGES,") && src("app/team/admin/events/new/add-event-form.tsx").includes("menus[v.package]"));
 
   // Menu pictures in the chat.
   check("Menu pictures: the new Bartender Only shows the classics only", JSON.stringify(mm.allowedMenus("Bartender Only", undefined, true)) === JSON.stringify(["classics"]) && JSON.stringify(mm.allowedMenus("Bartender Only")) === JSON.stringify(["specialty", "classics"]));

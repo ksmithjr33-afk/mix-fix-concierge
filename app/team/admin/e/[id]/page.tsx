@@ -75,9 +75,11 @@ import BookingSummaryCard from "./booking-summary-card";
 import { bookingSummary } from "@/lib/booking-summary";
 import { listReports } from "@/lib/team/low-stock-db";
 import LowStockList from "../../running-low/report-list";
-import { isAdminRole } from "@/lib/team/roles";
+import { isAdminRole, isFullAdmin } from "@/lib/team/roles";
 import PriceNeededCard from "./price-needed-card";
 import PriceCheckCard from "./price-check-card";
+import PricingModelLink from "./pricing-model-link";
+import { priceCheckAmounts } from "@/lib/price-check-db";
 import { sessionPricingModel } from "@/lib/pricing-model";
 import { guestCountFlag } from "@/lib/intake-guests";
 import { pendingBlocks, pendingSummary } from "@/lib/price-pending";
@@ -384,9 +386,10 @@ async function AdminEventPage({
           barSetup={bar.flatMap((e) => e.photos.map((p) => ({ id: p.id, url: p.url, who: e.staffFirstName, at: p.createdAt })))}
         />
       ) : null;
-      // Booked on and the pricing model, admins only: webhook bookings were booked the day the row was made.
+      // Booked on, admins and managers: webhook bookings were booked the day the row was made.
+      // The pricing model is not here: nobody is asked (the Business tab has the admins only Change link).
       const bookingModel = isAdminRole(me.role)
-        ? { bookedOn: session.booked_on ?? (session.created_at ? todayIn(TZ, new Date(session.created_at)) : ""), model: sessionPricingModel(session), today: todayIn(TZ) }
+        ? { bookedOn: session.booked_on ?? (session.created_at ? todayIn(TZ, new Date(session.created_at)) : ""), today: todayIn(TZ) }
         : undefined;
       const choices = packageChoices(session.pricing_model);
       const packages = choices.includes(editValues.package) || !editValues.package ? choices : [editValues.package, ...choices];
@@ -397,8 +400,9 @@ async function AdminEventPage({
             <PriceCheckCard
               sessionId={id}
               reason={session.price_check.reason}
-              model={sessionPricingModel(session)}
               since={session.price_check_at ? chicagoStamp(session.price_check_at) : null}
+              {...priceCheckAmounts(session)}
+              serviceFee={sessionPricingModel(session) === "service_fee"}
             />
           )}
           {finishChange && (
@@ -597,7 +601,22 @@ async function AdminEventPage({
       receipts ? (
         <Receipts sessionId={id} mode="admin" initial={receipts.receipts} ready={receipts.ready} canApprove={receipts.canApprove} people={receipts.people} timeZone={v.timeZone} />
       ) : null,
-    business: () => (planning ? placeholder : business ? <BusinessTab view={business} billing={billing} /> : null),
+    // The quiet pricing model link: full admins only, never a prompt.
+    business: () => {
+      const modelLink = isFullAdmin(me.role) ? <PricingModelLink sessionId={id} model={sessionPricingModel(session)} /> : null;
+      if (planning) return (
+        <>
+          {modelLink}
+          {placeholder}
+        </>
+      );
+      return business ? (
+        <>
+          <BusinessTab view={business} billing={billing} />
+          {modelLink}
+        </>
+      ) : null;
+    },
     chat: () => <ManagerChat sessionId={id} initial={messages} unread={chatUnread} timeZone={v.timeZone} muted={muted.has(id)} isAdmin gifSearch={giphyEnabled()} />,
   };
 

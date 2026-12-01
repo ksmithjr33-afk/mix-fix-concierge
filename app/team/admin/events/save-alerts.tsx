@@ -52,7 +52,7 @@ export default function SaveAlerts({ alerts }: { alerts: Alerts | null }) {
           <h2 className="font-semibold text-[#8C1D18]">
             Price needs a check: {alerts.priceCheck.length} {alerts.priceCheck.length === 1 ? "booking" : "bookings"}
           </h2>
-          <p className="text-sm text-[#6B5D52]">Saved from the booking, but the pricing model or the price did not line up. Confirm the model on the event.</p>
+          <p className="text-sm text-[#6B5D52]">Saved from the booking, but the package, fee and add ons did not add up to the total. Confirm or edit the price on the event.</p>
           <ul className="text-sm space-y-1">
             {alerts.priceCheck.map((p) => (
               <li key={p.sessionId}>

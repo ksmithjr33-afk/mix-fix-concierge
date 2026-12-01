@@ -9,9 +9,10 @@ import { managerHref } from "@/lib/team/manager-tabs";
 // matched to an earlier event by contact, email or date (a repeat client has
 // one contact and many events). The only lookup is the duplicate guard, which
 // returns the session an identical payload made in the last 10 minutes.
-// Field rules are in lib/booking-webhook.ts. A booking whose price needs a
-// check (the service fee split did not line up, or no pricing model at all) is
-// still saved, flagged on the admin event page, and texted to the admins.
+// Field rules are in lib/booking-webhook.ts. Every new booking is on the
+// service fee model. A booking whose money does not line up (the package, fee
+// and add ons cannot be made to match the total) is still saved, flagged
+// "Price needs a check" on the admin event page, and texted to the admins.
 
 export async function POST(req: NextRequest) {
   let raw = "";
@@ -52,7 +53,7 @@ export async function POST(req: NextRequest) {
   const gaps = missingBookingFields(booking);
   if (gaps.length > 0) console.warn(`[create-session] session=${made.id}: booking arrived without ${gaps.join(", ")}`);
   if (made.check) {
-    console.warn(`[create-session] session=${made.id}: price needs a check (${booking.pricingModel}): ${made.check}`);
+    console.warn(`[create-session] session=${made.id}: price needs a check: ${made.check}`);
     await textAdmins(priceCheckAlertText(booking, made.id, made.check, `${siteOrigin()}${managerHref(made.id)}`), "create-session");
   }
   return NextResponse.json({ id: made.id, url: link(made.id), pricing_model: booking.pricingModel, price_check: made.check });

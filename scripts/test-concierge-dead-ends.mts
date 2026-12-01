@@ -311,7 +311,7 @@ check("Skipping the drink details: told plainly we will text them", P.includes('
 check('"null", "undefined", "NULL", blank, and merge tags are missing', ["null", "NULL", "undefined", " ", "", "{{contact.date}}", null, undefined].every(blank.isBlank) && !blank.isBlank("December 11") && !blank.isBlank(0) && !blank.isBlank(false));
 const booking = bw.readBooking({ name: "Sam T Rivers", email: "sam@example.com", event_date: "null", package_type: "Premium Bar", guest_count: "60", event_type: "null", promo_code: "NULL", hours_booked: "5" });
 check("The booking webhook stores the text null as missing (event date, event type, promo code)", booking.eventDate === null && booking.eventType === null && booking.promoCode === null && booking.packageType === "Premium Bar");
-check("Missing expected fields are listed", JSON.stringify(bw.missingBookingFields(booking)) === JSON.stringify(["contact_id", "phone", "event_date", "start_time", "event_type", "bartender_count", "total_price", "city", "state"]), JSON.stringify(bw.missingBookingFields(booking)));
+check("Missing expected fields are listed", JSON.stringify(bw.missingBookingFields(booking)) === JSON.stringify(["contact_id", "phone", "event_date", "start_time", "event_type", "number_of_bartenders", "build_a_bar_price", "city", "state", "standard_price", "addons_total"]), JSON.stringify(bw.missingBookingFields(booking)));
 for (const k of Object.keys(db)) delete db[k];
 db.sessions = [];
 const warned: string[] = [];

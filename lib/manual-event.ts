@@ -7,7 +7,7 @@ import { applyDiveSetMenu } from "@/lib/dive-menu";
 import { toMoney } from "@/lib/price-change";
 import { allowsCustom, allowsMocktails, drinkLimits, drinksFor, menuPool } from "@/lib/menu-catalog";
 import { bartenderOnlyWeddingRefusal } from "@/lib/bartender-only";
-import { defaultModelForBookedOn, type PricingModel } from "@/lib/pricing-model";
+import type { PricingModel } from "@/lib/pricing-model";
 
 /** The packages new clients book, in the concierge's order. */
 export const MANUAL_PACKAGES = ["Beer and Wine", "Dive Bar", "Essentials Bar", "The Big Day Bar", "Full Bar", "Premium Bar"] as const;
@@ -45,8 +45,8 @@ export interface CleanManual {
   sendList: boolean; // "Send the client their list"; always false for calendar only
   calendarOnly: boolean; // "Already confirmed, add to our calendar only": nothing to GHL or the client
   bookedOn: string; // YYYY-MM-DD, the day the client booked
-  pricingModel: PricingModel; // from the admin's pick, defaulting by bookedOn
-  tipJar: boolean | null; // service fee model only (default yes), stored like the booking webhook's tip_jar; null on the gratuity model
+  pricingModel: PricingModel; // always the service fee model: nobody picks one (an admin can change it later on the Business tab)
+  tipJar: boolean; // default yes, stored like the booking webhook's tip_jar
 }
 
 export type ManualResult = { ok: true; value: CleanManual } | { ok: false; error: string };
@@ -151,21 +151,20 @@ export function cleanManualEvent(raw: unknown, today: string): ManualResult {
   if (!date) return { ok: false, error: "Enter a valid event date." };
   if (day < today) return { ok: false, error: "The event date is in the past." };
 
-  // Booked on: the default for the pricing model. On or before 2026-11-23 is the gratuity model.
+  // Booked on: a record only. Whatever the day, a new event is on the service fee
+  // model; any pricing_model sent is ignored.
   const bookedOn = str(f.booked_on) || today;
   if (!/^\d{4}-\d{2}-\d{2}$/.test(bookedOn) || !formDateToEvent(bookedOn)) return { ok: false, error: "Enter a valid booked on date." };
   if (bookedOn > today) return { ok: false, error: "The booked on date cannot be in the future." };
-  const modelRaw = str(f.pricing_model);
-  if (modelRaw && modelRaw !== "gratuity" && modelRaw !== "service_fee") return { ok: false, error: "Pick a pricing model." };
-  const pricingModel: PricingModel = (modelRaw as PricingModel) || defaultModelForBookedOn(bookedOn);
+  const pricingModel: PricingModel = "service_fee";
 
-  // Tip jar: service fee model only, Yes unless the admin picks No. The gratuity model never stores one here.
+  // Tip jar: Yes unless the admin picks No.
   const tipRaw = str(f.tip_jar).toLowerCase();
-  if (pricingModel === "service_fee" && tipRaw && !["true", "false", "yes", "no"].includes(tipRaw)) return { ok: false, error: "Pick Yes or No for the tip jar." };
-  const tipJar = pricingModel === "service_fee" ? tipRaw !== "false" && tipRaw !== "no" : null;
+  if (tipRaw && !["true", "false", "yes", "no"].includes(tipRaw)) return { ok: false, error: "Pick Yes or No for the tip jar." };
+  const tipJar = tipRaw !== "false" && tipRaw !== "no";
 
   const pkg = str(f.package);
-  if (!manualPackages(pricingModel).includes(pkg)) return { ok: false, error: pricingModel === "service_fee" ? "Pick a service fee model package." : "Pick a package." };
+  if (!manualPackages(pricingModel).includes(pkg)) return { ok: false, error: "Pick a package." };
   if (pkg === "The Big Day Bar" && !/wedding|reception/i.test(eventType)) return { ok: false, error: "The Big Day Bar is for weddings and receptions only." };
   const noWedding = bartenderOnlyWeddingRefusal(pkg, pricingModel, eventType);
   if (noWedding) return { ok: false, error: noWedding };
@@ -263,15 +262,13 @@ export function cleanManualEvent(raw: unknown, today: string): ManualResult {
       },
       eventData,
       priceFields: {
-        package_price: f.package_price,
-        gratuity: f.gratuity,
         total: f.total,
         deposit_paid: f.deposit_paid,
         promo_code: f.promo_code,
         discount_amount: f.discount_amount,
         addons_total: f.addons_total,
         bartenders: bartenders ?? undefined,
-        ...(tipJar !== null ? { tip_jar: tipJar } : {}),
+        tip_jar: tipJar,
       },
       sendList: !calendarOnly && f.send_list === true,
       calendarOnly,

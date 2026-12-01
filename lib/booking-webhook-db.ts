@@ -57,14 +57,13 @@ export function bookingBasis(b: Booking): PriceBasis | null {
 }
 
 /**
- * booked_price, and why the price needs a check (null when it is fine). A
- * service fee booking is split by lib/service-fee-booking.ts. A gratuity
- * booking is stored exactly as before; its only check is a booking that said
- * no model at all.
+ * booked_price, and why the price needs a check (null when it is fine). Every
+ * new booking is on the service fee model and is split by
+ * lib/service-fee-booking.ts; the check is only ever about the money.
  */
 export function bookedFrom(b: Booking, nowIso: string): { booked: BookedPrice | null; check: string | null } {
   if (b.pricingModel === "service_fee") return serviceFeeBooked(b, nowIso);
-  return { booked: bookedPriceFrom(b, nowIso), check: b.modelCheck };
+  return { booked: bookedPriceFrom(b, nowIso), check: null };
 }
 
 /** booked_price on the gratuity model. */

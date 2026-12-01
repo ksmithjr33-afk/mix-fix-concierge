@@ -37,40 +37,28 @@ function Field({ label, children, hint }: { label: string; children: React.React
 
 const blankDrink = (): DrinkRow => ({ kind: "menu", key: "", name: "", ingredients: "", is_mocktail: false });
 
-/** The Add event form: client, event, drinks, optional prices, and the two ways to save. */
-const LAST_GRATUITY_DAY = "2026-11-23";
-type Model = "gratuity" | "service_fee";
-const modelFor = (day: string): Model => (day && day <= LAST_GRATUITY_DAY ? "gratuity" : "service_fee");
-
+/**
+ * The Add event form: client, event, drinks, optional prices, and the two ways
+ * to save. Every event added here is on the service fee model; nobody picks a
+ * model. An old gratuity booking is set from the event's Business tab (admins).
+ */
 export default function AddEventForm({
   packages,
-  sfPackages,
   menus,
-  sfMenus,
   diveSetMenu,
   initialDate = "",
   today = "",
 }: {
-  packages: string[]; // gratuity model
-  sfPackages: string[]; // service fee model
-  menus: Record<string, PackageMenu>; // gratuity model
-  sfMenus: Record<string, PackageMenu>; // service fee model: Bartender Only is the classics only
+  packages: string[]; // service fee model packages
+  menus: Record<string, PackageMenu>; // Bartender Only is the classics only
   diveSetMenu: string[];
   initialDate?: string; // YYYY-MM-DD, from a tap on the calendar
   today?: string; // YYYY-MM-DD: past dates stay refused (the server checks too)
 }) {
   const router = useRouter();
   const [v, setV] = useState<Record<string, string>>({ package: "", booked_on: today, ...(initialDate ? { event_date: initialDate } : {}) });
-  // The pricing model defaults from Booked on; the admin can pick the other one.
-  const [model, setModel] = useState<Model>(modelFor(today));
-  // Service fee model only: is a tip jar allowed at the event. Yes by default.
+  // Is a tip jar allowed at the event. Yes by default.
   const [tipJar, setTipJar] = useState<"yes" | "no">("yes");
-  const modelPackages = model === "service_fee" ? sfPackages : packages;
-  const changeModel = (m: Model) => {
-    setModel(m);
-    const list = m === "service_fee" ? sfPackages : packages;
-    if (v.package && !list.includes(v.package)) pickPackage("");
-  };
   // "New booking" (today's behavior) or "Already confirmed, add to our calendar only".
   const [calendarOnly, setCalendarOnly] = useState(false);
   const [flags, setFlags] = useState({ beer: false, wine: false, client_providing_beer_wine: false, send_list: false });
@@ -80,7 +68,7 @@ export default function AddEventForm({
   const [duplicate, setDuplicate] = useState<{ mode: "confirmed" | "link"; message: string; list: { id: string; title: string; status: string }[] } | null>(null);
   const [link, setLink] = useState("");
 
-  const menu = v.package ? (model === "service_fee" ? sfMenus : menus)[v.package] ?? null : null;
+  const menu = v.package ? menus[v.package] ?? null : null;
   const set = (k: string) => (e: React.ChangeEvent<HTMLInputElement | HTMLTextAreaElement | HTMLSelectElement>) => setV((o) => ({ ...o, [k]: e.target.value }));
   const setDrink = (i: number, patch: Partial<DrinkRow>) => setDrinks((list) => list.map((d, j) => (j === i ? { ...d, ...patch } : d)));
 
@@ -99,8 +87,7 @@ export default function AddEventForm({
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
           ...v,
-          pricing_model: model,
-          ...(model === "service_fee" ? { package_price: "", gratuity: "", tip_jar: tipJar === "yes" } : { addons_total: "" }),
+          tip_jar: tipJar === "yes",
           ...flags,
           ...(calendarOnly ? { send_list: false, calendar_only: true } : {}),
           mode,
@@ -236,33 +223,20 @@ export default function AddEventForm({
               type="date"
               max={today || undefined}
               value={v.booked_on ?? ""}
-              onChange={(e) => {
-                const day = e.target.value;
-                setV((o) => ({ ...o, booked_on: day }));
-                if (day) changeModel(modelFor(day));
-              }}
+              onChange={set("booked_on")}
             />
           </Field>
-          <Field label="Pricing model">
-            <select className={input} value={model} onChange={(e) => changeModel(e.target.value as Model)}>
-              <option value="gratuity">Gratuity model</option>
-              <option value="service_fee">Service fee model</option>
+          <Field label="Tip jar" hint="Staff see this on the event Details.">
+            <select className={input} value={tipJar} onChange={(e) => setTipJar(e.target.value as "yes" | "no")}>
+              <option value="yes">Yes</option>
+              <option value="no">No</option>
             </select>
           </Field>
-          {model === "service_fee" && (
-            <Field label="Tip jar" hint="Staff see this on the event Details.">
-              <select className={input} value={tipJar} onChange={(e) => setTipJar(e.target.value as "yes" | "no")}>
-                <option value="yes">Yes</option>
-                <option value="no">No</option>
-              </select>
-            </Field>
-          )}
         </div>
-        <p className="text-xs text-[#A39585]">Booked on November 23, 2026 or earlier is the gratuity model, after that the service fee model. Pick the other one if this booking is different.</p>
         <Field label="Package">
           <select className={input} value={v.package} onChange={(e) => pickPackage(e.target.value)}>
             <option value="">Pick a package</option>
-            {modelPackages.map((p) => (
+            {packages.map((p) => (
               <option key={p} value={p}>
                 {p}
               </option>
@@ -345,24 +319,11 @@ export default function AddEventForm({
 
       <section className={card}>
         <h2 className="font-heading text-base font-bold text-[#2C2420]">Price (optional)</h2>
-        {model === "service_fee" && (
-          <p className="text-xs text-[#A39585]">Service fee model: the service fee (20%, 10% on Premium) is carved out of the total less add ons.</p>
-        )}
+        <p className="text-xs text-[#A39585]">The service fee (20%, 10% on Premium) is carved out of the total less add ons.</p>
         <div className="grid gap-3 grid-cols-2">
-          {model === "service_fee" ? (
-            <Field label="Add ons inside the total">
-              <input className={input} inputMode="decimal" value={v.addons_total ?? ""} onChange={set("addons_total")} />
-            </Field>
-          ) : (
-            <>
-              <Field label="Package price">
-                <input className={input} inputMode="decimal" value={v.package_price ?? ""} onChange={set("package_price")} />
-              </Field>
-              <Field label="Gratuity">
-                <input className={input} inputMode="decimal" value={v.gratuity ?? ""} onChange={set("gratuity")} />
-              </Field>
-            </>
-          )}
+          <Field label="Add ons inside the total">
+            <input className={input} inputMode="decimal" value={v.addons_total ?? ""} onChange={set("addons_total")} />
+          </Field>
           <Field label="Total">
             <input className={input} inputMode="decimal" value={v.total ?? ""} onChange={set("total")} />
           </Field>

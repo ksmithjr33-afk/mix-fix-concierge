@@ -28,7 +28,6 @@ const payout = await import("../lib/team/payout.ts");
 const clockDb = await import("../lib/team/clock-db.ts");
 const markets = await import("../lib/team/markets.ts");
 const card = await import("../lib/booking-summary.ts");
-const pm = await import("../lib/pricing-model.ts");
 const pcdb = await import("../lib/price-check-db.ts");
 
 const SAMPLE = `Full Bar, Social Gathering
@@ -117,8 +116,8 @@ const b = bw.readBooking(base);
 check("event_name that repeats event_type is ignored", b.eventType === "Social Gathering" && b.eventName === null);
 check("A real event name is kept", bw.readBooking({ ...base, event_name: "Dulari's 30th" }).eventName === "Dulari's 30th");
 check("Phone normalized like staff phones", b.phone === "+12145550101");
-check("Blank promo code and tip jar fall back to the summary", b.promoCode === "RETURN5" && b.tipJar === false && b.gratuityCents === 16400 && b.discountCents === 4100);
-check("Dedicated fields win over the summary", (() => { const x = bw.readBooking({ ...base, promo_code: "spring10", tip_jar: "Yes", gratuity: "$200" }); return x.promoCode === "SPRING10" && x.tipJar === true && x.gratuityCents === 20000; })());
+check("Every booking is on the service fee model; a blank tip jar still falls back to the summary, but promo, gratuity and discount are never read from it", b.pricingModel === "service_fee" && b.tipJar === false && b.promoCode === null && b.gratuityCents === null && b.discountCents === null);
+check("Dedicated fields win over the summary; a gratuity field is not read", (() => { const x = bw.readBooking({ ...base, promo_code: "spring10", tip_jar: "Yes", gratuity: "$200" }); return x.promoCode === "SPRING10" && x.tipJar === true && x.gratuityCents === null; })());
 check("The total is never read from the summary", bw.readBooking({ ...base, total_price: "" }).totalCents === null);
 check("total_price wins over the older total; total alone still works", bw.readBooking({ ...base, total: "$999" }).totalCents === 174900 && bw.readBooking({ ...base, total_price: "", total: "$999" }).totalCents === 99900);
 check("Merge tags are missing everywhere", (() => { const x = bw.readBooking({ ...base, phone: "{{contact.phone}}", event_type: "{{opportunity.event_type}}", bartender_count: "{{x}}" }); return x.phone === null && x.eventType === null && x.bartenderCount === null; })());
@@ -127,13 +126,13 @@ check("Bartender count is a whole number above zero", bw.readBooking({ ...base, 
 // ---------- the route ----------
 
 reset();
-const r1 = await post(rawBody.replace('"total_price": "$1,749"', `"total_price": "$1,749", "phone": "214.555.0101", "start_time": "6:00 PM", "event_type": "Social Gathering", "event_name": "Social Gathering", "bartender_count": "1", "tip_jar": "", "promo_code": "", "gratuity": "", "tip_per_bartender": "$164"`));
+const r1 = await post(rawBody.replace('"total_price": "$1,749"', `"total_price": "$1,749", "package_type": "Full Bar", "phone": "214.555.0101", "start_time": "6:00 PM", "event_type": "Social Gathering", "event_name": "Social Gathering", "bartender_count": "1", "tip_jar": "", "promo_code": "", "gratuity": "", "tip_per_bartender": "$164"`));
 const s1 = db.sessions[0] as Record<string, unknown> & { booked_price: Record<string, unknown> };
 check("A repaired body creates the session", r1.status === 200 && db.sessions.length === 1 && s1.id === r1.json.id && String(r1.json.url).endsWith(`/s?id=${s1.id}`));
 check("Saved: contact ID, phone, event type, start time, bartenders", s1.ghl_contact_id === "c-123" && s1.phone === "+12145550101" && s1.event_type === "Social Gathering" && s1.event_name === null && s1.bar_service_start === "6:00 PM" && s1.bartender_count === 1);
 check("Saved: the raw summary exactly", s1.package_summary === quoted);
-check("Saved: tip jar and promo from the summary, city and state", s1.tip_jar === false && s1.promo_code === "RETURN5" && s1.event_city === "Prsoper" && s1.event_state === "TX");
-check("Booked price in dollars: total, gratuity, discount, tip per bartender", s1.booked_price.total === 1749 && s1.booked_price.gratuity === 164 && s1.booked_price.discount_amount === 41 && s1.booked_price.tip_per_bartender === 164 && s1.booked_price.bartenders === 1 && s1.booked_price.promo_code === "RETURN5" && s1.booked_price.tip_jar === false);
+check("Saved: tip jar from the summary, city and state; no promo read from the summary", s1.tip_jar === false && s1.promo_code === null && s1.event_city === "Prsoper" && s1.event_state === "TX");
+check("Booked price: the service fee model, the total split into package and fee, no gratuity, no flag", s1.pricing_model === "service_fee" && s1.booked_price.pricing_model === "service_fee" && s1.booked_price.total === 1749 && s1.booked_price.gratuity === null && Math.round(((s1.booked_price.package_price as number) + (s1.booked_price.service_fee as number) + ((s1.booked_price.addons_total as number) ?? 0)) * 100) === 174900 && s1.booked_price.bartenders === 1 && s1.booked_price.tip_jar === false && s1.price_check === null, JSON.stringify(s1.booked_price));
 check("Deposit as today: the default when none is sent", s1.booked_price.deposit_paid === pc.DEFAULT_DEPOSIT);
 check("A valid total turns price pending off", s1.price_pending === false);
 
@@ -323,12 +322,28 @@ check("No pricing_model but standard_price and addons_total: service fee model, 
 resetSf();
 await post(JSON.stringify(base));
 s = sess();
-check("No model at all: gratuity model, flagged, admins texted", s.pricing_model === "gratuity" && s.price_check?.reason === pm.NO_MODEL_CHECK && texts.length === 1 && texts[0].message.includes("Saved on the gratuity model"));
-check("No model at all: booked price exactly as before (total, gratuity, discount)", s.booked_price.total === 1749 && s.booked_price.gratuity === 164 && s.booked_price.discount_amount === 41 && s.booked_price.service_fee === undefined && s.booked_price.pricing_model === undefined);
+check("No pricing_model, standard_price or addons_total: the service fee model, never flagged, no admin text", s.pricing_model === "service_fee" && s.price_check === null && s.price_check_at === null && texts.length === 0);
+check("No model at all: the total is split into package and fee, nothing read as gratuity", s.booked_price.pricing_model === "service_fee" && s.booked_price.total === 1749 && s.booked_price.gratuity === null && typeof s.booked_price.service_fee === "number");
 
 resetSf();
 await post(JSON.stringify({ ...base, pricing_model: "Gratuity model" }));
-check("pricing_model gratuity model: no check, no text", sess().pricing_model === "gratuity" && sess().price_check === null && texts.length === 0);
+check("pricing_model \"Gratuity model\" is not read: still the service fee model, no check, no text", sess().pricing_model === "service_fee" && sess().price_check === null && texts.length === 0);
+
+resetSf();
+await post(JSON.stringify({ ...SF, pricing_model: "", standard_price: "", addons_total: "" }));
+check("Blank pricing_model, standard_price and addons_total on a quote tool booking: the service fee model, no flag, no text", sess().pricing_model === "service_fee" && sess().price_check === null && texts.length === 0, sess().price_check?.reason);
+
+resetSf();
+await post(JSON.stringify({ ...SF, standard_price: "1990" }));
+check("A real money problem still flags and texts the admins, without naming a model", !!sess().price_check && texts.length === 1 && !/gratuity|model/i.test(texts[0].message), texts[0]?.message);
+
+resetSf();
+await post(JSON.stringify({ ...base, package_price: "$1,585", gratuity: "$164" }));
+check("The older shape (package_price is the package alone beside a gratuity) is not a disagreement on the total", sess().pricing_model === "service_fee" && sess().price_check === null && sess().booked_price.total === 1749 && texts.length === 0, sess().price_check?.reason);
+
+resetSf();
+await post(JSON.stringify({ name: "Old Key", email: "ok@example.com", package_type: "Full Bar", total: "$1,200" }));
+check("The older total key still sets the total on the service fee model", sess().booked_price.total === 1200 && sess().pricing_model === "service_fee" && sess().price_check === null);
 
 {
   const miss = bw.missingBookingFields(bw.readBooking({ ...SF, package_key: "", service_hours: "", number_of_bartenders: "", build_a_bar_price: "", package_price: "", standard_price: "1986" }));
@@ -349,25 +364,36 @@ check(
 );
 check("Card: a gratuity event reads Gratuity model with no split", (() => { const c = card.bookingSummary({ pricing_model: "gratuity", booked_price: { total: 1749 } }); return c?.pricing === "Gratuity model" && c.money.length === 0; })());
 
-// Confirming the model clears the flag.
+// Price needs a check: only about the numbers. Confirm or Edit price, never a model.
 resetSf();
-await post(JSON.stringify(base));
+await post(JSON.stringify({ ...SF, standard_price: "1990" }));
 const flaggedId = String(sess().id);
+const flaggedReason = String(sess().price_check?.reason);
+const before = JSON.stringify(sess().booked_price);
 // The database defaults the in-memory one does not have: status in_progress, created_at now.
 Object.assign(sess(), { status: "in_progress", created_at: new Date().toISOString() });
 const listed = await pcdb.priceCheckList();
-check("Flagged bookings are listed for the admins, and open right away as Planning not finished", listed.length === 1 && listed[0].sessionId === flaggedId && listed[0].submitted === true && listed[0].reason === pm.NO_MODEL_CHECK);
-const kept = await pcdb.confirmPriceCheck(flaggedId, "gratuity", { id: "a1", name: "Owner" });
+check("Flagged bookings are listed for the admins, and open right away as Planning not finished", listed.length === 1 && listed[0].sessionId === flaggedId && listed[0].submitted === true && listed[0].reason === flaggedReason);
+const kept = await pcdb.confirmPriceCheck(flaggedId, { id: "a1", name: "Owner" });
 s = sess();
-check("Confirm the gratuity model: flag cleared, money unchanged, who confirmed recorded", kept.ok && s.price_check === null && s.price_check_at === null && s.booked_price.total === 1749 && s.booked_price.gratuity === 164 && (s.booked_price.price_confirmed as Record<string, unknown>).by === "Owner");
+check("Confirm: flag cleared, model and money unchanged, who confirmed recorded", kept.ok && s.price_check === null && s.price_check_at === null && s.pricing_model === "service_fee" && JSON.stringify({ ...s.booked_price, price_confirmed: undefined }) === JSON.stringify({ ...JSON.parse(before), price_confirmed: undefined }) && (s.booked_price.price_confirmed as Record<string, unknown>).by === "Owner");
 check("Nothing left to check after confirming", (await pcdb.priceCheckList()).length === 0);
 
 resetSf();
-await post(JSON.stringify(base));
-await pcdb.confirmPriceCheck(String(sess().id), "service_fee", { id: "a1", name: "Owner" });
+await post(JSON.stringify({ ...SF, standard_price: "1990" }));
+const ep = await pcdb.editCheckedPrice(String(sess().id), { total: "$2,100", addons_total: "150" }, { id: "a1", name: "Owner" });
 s = sess();
-check("Switch to the service fee model: fee carved from the total ($1,749 → $1,457.50 + $291.50)", s.pricing_model === "service_fee" && s.booked_price.package_price === 1457.5 && s.booked_price.service_fee === 291.5 && s.booked_price.gratuity === null && s.price_check === null);
-check("Confirm refuses a model it does not know", !(await pcdb.confirmPriceCheck(String(sess().id), "tips", { id: "a1", name: "Owner" })).ok);
+check("Edit price: the new total, the fee carved out of the total less add ons ($1,950 → $1,625 + $325), flag cleared, still service fee", ep.ok && s.pricing_model === "service_fee" && s.booked_price.total === 2100 && s.booked_price.package_price === 1625 && s.booked_price.service_fee === 325 && s.booked_price.addons_total === 150 && s.price_check === null, JSON.stringify(s.booked_price));
+check("Edit price refuses a total that is not an amount, and add ons above the total", !(await pcdb.editCheckedPrice(String(sess().id), { total: "lots" }, { id: "a1", name: "O" })).ok && !(await pcdb.editCheckedPrice(String(sess().id), { total: "100", addons_total: "200" }, { id: "a1", name: "O" })).ok);
+// A saved gratuity event that is flagged keeps its model: only the total changes.
+db.sessions.push({ id: "gr1", pricing_model: "gratuity", package_type: "Full Bar", booked_price: { total: 1749, package_price: 1585, gratuity: 164 }, price_check: { reason: "x", at: "y" }, price_check_at: "2026-11-20T00:00:00Z" });
+await pcdb.editCheckedPrice("gr1", { total: "1800" }, { id: "a1", name: "O" });
+const gr = db.sessions.find((r) => r.id === "gr1") as Record<string, unknown> & { booked_price: Record<string, unknown> };
+check("Edit price on a saved gratuity event: the model, gratuity and package kept, the total changed", gr.pricing_model === "gratuity" && gr.booked_price.total === 1800 && gr.booked_price.gratuity === 164 && gr.booked_price.package_price === 1585 && gr.booked_price.service_fee === undefined && gr.price_check === null);
+const pcRoute = await import("../app/api/team/admin/price-check/route.ts");
+check("The route takes confirm or edit, never a model", src("app/api/team/admin/price-check/route.ts").includes('b.action === "edit"') && !src("app/api/team/admin/price-check/route.ts").includes("b.model") && typeof pcRoute.POST === "function");
+const cardSrc = src("app/team/admin/e/[id]/price-check-card.tsx");
+check("The card: Confirm and Edit price, no Switch, no model wording", cardSrc.includes('"Confirm"') && cardSrc.includes("Edit price") && !/Switch|model:|Gratuity model|Service fee model|confirm the model/i.test(cardSrc.replace(/serviceFee/g, "")));
 check("Switching with no total is refused", (() => { const r = pcdb.confirmedBooked({ package_type: "Full Bar", booked_price: null, pricing_model: "gratuity" }, "service_fee", { id: "a1", name: "O" }, "t"); return !r.ok; })());
 check("The card and the alert list are wired", page.includes("<PriceCheckCard") && page.includes("isAdminRole(me.role) && session.price_check") && src("app/team/admin/events/save-alerts.tsx").includes("Price needs a check:"));
 

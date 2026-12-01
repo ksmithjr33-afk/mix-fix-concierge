@@ -36,7 +36,7 @@ export default function EditEvent({
   version: number;
   initial: EditValues;
   packages: string[];
-  booking?: { bookedOn: string; model: "gratuity" | "service_fee"; today: string }; // admins only
+  booking?: { bookedOn: string; today: string }; // admins and managers
 }) {
   const router = useRouter();
   const [open, setOpen] = useState(false);
@@ -146,7 +146,7 @@ export default function EditEvent({
           Cancel
         </button>
       </div>
-      {booking && <BookingModel sessionId={sessionId} bookedOn={booking.bookedOn} model={booking.model} today={booking.today} />}
+      {booking && <BookingModel sessionId={sessionId} bookedOn={booking.bookedOn} today={booking.today} />}
 
       <p className="text-sm text-[#6B5D52]">Saves like a client update. The client is not messaged. Signature drinks are not changed here.</p>
 

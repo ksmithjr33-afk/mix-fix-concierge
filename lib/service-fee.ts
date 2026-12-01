@@ -296,7 +296,22 @@ export function splitWebhookMoney(m: WebhookMoney): WebhookSplit | null {
     return { ...s, totalCents: grand, method: "custom", key, standard: null, check: null };
   }
 
-  if (m.standardPriceCents === null) return fallback("No standard price on the booking to check the engine against.");
+  // No standard_price: not a money problem by itself. The engine is checked
+  // against the total instead: when exactly one setting's split (package less
+  // any discount, the fee on it, add ons) comes within $1 of the total, the
+  // split follows it; otherwise the fee is carved out quietly. Either way
+  // package + fee + add ons equal the total, so there is nothing to flag.
+  if (m.standardPriceCents === null) {
+    const quiet: WebhookSplit = { ...fallback(""), check: null };
+    if (!m.guests || !m.hours) return quiet;
+    const discount = Math.max(0, m.discountCents ?? 0);
+    const hits = candidates(m, key)
+      .filter((q) => discount <= q.packageCents)
+      .map((q) => ({ q, s: splitFromPackage(q.packageCents - discount, bp, addons) }))
+      .filter(({ s }) => withinTotal(s));
+    if (hits.length !== 1) return quiet;
+    return { ...hits[0].s, totalCents: grand, method: "engine", key, standard: hits[0].q, check: null };
+  }
   if (!m.guests || !m.hours) return fallback("Guests or service hours missing, so the engine could not price it.");
   const matches = candidates(m, key).filter((q) => q.totalCents === m.standardPriceCents);
   if (matches.length === 0) {

@@ -1,16 +1,14 @@
 // Which pricing model an event is on. Pure, no database.
 //
-// - gratuity: every booking made on or before 2026-11-23, including everything
-//   on the calendar when the site switched. Its total, wording and staff pay
-//   never change (lib/pricing.ts).
-// - service_fee: bookings after the switch (lib/service-fee.ts).
+// - gratuity: events saved on it before the switch. Its total, wording and
+//   staff pay never change (lib/pricing.ts).
+// - service_fee: every new booking (lib/service-fee.ts).
 //
-// Stored on sessions.pricing_model. A booking webhook sets it from
-// pricing_model; when that is missing, standard_price or addons_total (only the
-// service fee quote tool sends them) mean the service fee model. With none of
-// the three, the booking is on the gratuity model and flagged "Price needs a
-// check", and the admins are told. An event added by hand gets what the admin
-// picks, defaulting by its booked on date.
+// Stored on sessions.pricing_model. Nobody is asked which model a booking is
+// on: the booking webhook and Add event always save the service fee model. The
+// one way to change it is the admins only "Pricing model: ... Change" link on
+// the event's Business tab (lib/booking-model-db.ts), for an old gratuity
+// booking added by hand. A saved event keeps its model.
 
 export type PricingModel = "gratuity" | "service_fee";
 
@@ -22,8 +20,27 @@ export const PRICING_MODEL_LABEL: Record<PricingModel, string> = {
   service_fee: "Service fee model",
 };
 
+/**
+ * The reason older bookings were flagged with when they said no model. Never
+ * written any more; kept so those flags can be found and cleared
+ * (scripts/clear-model-checks.mts).
+ */
 export const NO_MODEL_CHECK =
   "The booking did not say which pricing model it is on (no pricing_model, standard_price or addons_total). Saved on the gratuity model; confirm the model and the price.";
+
+/**
+ * The reason service fee bookings were flagged with when they left out
+ * standard_price. Never written any more (a missing standard_price is not a
+ * money problem: lib/service-fee.ts checks the engine against the total).
+ */
+export const NO_STANDARD_PRICE_CHECK = "No standard price on the booking to check the engine against.";
+
+/**
+ * A price check that exists only because the booking did not say its model or
+ * left out standard_price, with no real money problem beside it (the reason is
+ * exactly one of the two, nothing joined to it).
+ */
+export const isModelOnlyCheck = (reason: unknown): boolean => reason === NO_MODEL_CHECK || reason === NO_STANDARD_PRICE_CHECK;
 
 /** "service fee model", "Service Fee", "gratuity model" → the model. Null when it says neither. */
 export function parsePricingModel(v: unknown): PricingModel | null {
@@ -32,19 +49,6 @@ export function parsePricingModel(v: unknown): PricingModel | null {
   if (/\bservice ?fee\b/.test(s) || s === "service_fee") return "service_fee";
   if (/\bgratuity\b/.test(s)) return "gratuity";
   return null;
-}
-
-/** The model a booking webhook puts the session on, and why it needs a check when it does. */
-export function bookingPricingModel(b: { pricingModel: unknown; hasStandardPrice: boolean; hasAddonsTotal: boolean }): { model: PricingModel; check: string | null } {
-  const said = parsePricingModel(b.pricingModel);
-  if (said) return { model: said, check: null };
-  if (b.hasStandardPrice || b.hasAddonsTotal) return { model: "service_fee", check: null };
-  return { model: "gratuity", check: NO_MODEL_CHECK };
-}
-
-/** The default for an event added by hand, from the day it was booked (YYYY-MM-DD). */
-export function defaultModelForBookedOn(ymd: string): PricingModel {
-  return ymd <= LAST_GRATUITY_DAY ? "gratuity" : "service_fee";
 }
 
 /** The model stored on a session. Missing (a row from before the column) is the gratuity model. */

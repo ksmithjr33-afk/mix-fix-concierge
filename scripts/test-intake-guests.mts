@@ -42,8 +42,11 @@ const eventDate = addDays(today, 60);
 const admin = { id: "admin-1", name: "Isabel Jones", phone: "+12145550100", role: "admin", active: true };
 const NOW = new Date();
 
-// The booked price as /api/create-session now records it, basis included.
-const booking = bw.readBooking({ name: "Kenny Test", email: "k@example.com", event_date: eventDate, start_time: "6:00 PM", package_type: "Full Bar", guest_count: "18", event_type: "Social Gathering", hours_booked: "4", bartender_count: "1", total_price: "$902", gratuity: "$82", package_price: "$820" });
+// A gratuity event saved before every new booking became service fee: the
+// booked price as /api/create-session recorded it then, basis included. New
+// bookings never come in this way (lib/booking-webhook.ts), but saved ones keep it.
+const asSavedGratuity = (b: ReturnType<typeof bw.readBooking>, extra: Partial<ReturnType<typeof bw.readBooking>> = {}) => ({ ...b, pricingModel: "gratuity" as const, ...extra });
+const booking = asSavedGratuity(bw.readBooking({ name: "Kenny Test", email: "k@example.com", event_date: eventDate, start_time: "6:00 PM", package_type: "Full Bar", guest_count: "18", event_type: "Social Gathering", hours_booked: "4", bartender_count: "1", total_price: "$902", gratuity: "$82", package_price: "$820" }), { gratuityCents: 8200, packagePriceCents: 82000 });
 const bookedPrice = bwdb.bookedPriceFrom(booking, NOW.toISOString())!;
 
 function session(top: Record<string, unknown> = {}) {
@@ -205,9 +208,9 @@ check("...and no guest count flag while the price is pending", (await flagged())
 // ---------- 5. The basis on the booked price ----------
 
 check("5. A booking records what its total was priced for", JSON.stringify(bookedPrice.basis) === JSON.stringify({ package: "Full Bar", guests: 18, hours: 4, isWedding: false, bartenders: 1, tipJar: true, woodenBar: true, barback: true }));
-const ranged = bwdb.bookedPriceFrom(bw.readBooking({ name: "A", package_type: "Premium Bar", guest_count: "50-75", hours_booked: "5", total_price: "$3000" }), NOW.toISOString())!;
+const ranged = bwdb.bookedPriceFrom(asSavedGratuity(bw.readBooking({ name: "A", package_type: "Premium Bar", guest_count: "50-75", hours_booked: "5", total_price: "$3000" })), NOW.toISOString())!;
 check("...a range is its higher end, and bartenders follow the guests when none were sent", ranged.basis?.guests === 75 && ranged.basis?.hours === 5 && ranged.basis?.bartenders === 1);
-check("...a retired package has no basis", bwdb.bookedPriceFrom(bw.readBooking({ name: "A", package_type: "Essentials Bar", guest_count: "50", hours_booked: "4", total_price: "$900" }), NOW.toISOString())!.basis === null);
+check("...a retired package has no basis", bwdb.bookedPriceFrom(asSavedGratuity(bw.readBooking({ name: "A", package_type: "Essentials Bar", guest_count: "50", hours_booked: "4", total_price: "$900" })), NOW.toISOString())!.basis === null);
 // The gap from the live test: event_data says 100, the total was for 18. A later change is priced from 18, not 100.
 reset(session({ status: "submitted", version: 1, event_data: { client_name: "Kenny Test", package: "Full Bar", event_date: eventDate, guest_count: 100, bar_service_start: "6:00 PM", bar_service_end: "10:00 PM", bartenders: 1 } }));
 const later = await updates.quoteEventUpdate("k1", { guest_count: 120 });

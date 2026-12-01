@@ -1,8 +1,10 @@
-// "Booked on" and the pricing model in Edit event, admins only. Server only.
+// "Booked on" (Edit event, admins and managers) and the pricing model (the
+// quiet "Pricing model: ... Change" link on the Business tab, full admins
+// only). Server only.
 //
-// Booked on is a record and the default for the model (on or before
-// 2026-11-23: gratuity model; after: service fee model). Changing the model
-// changes staff pay and the price breakdown, so the form asks first. The money
+// Booked on is a record only: it never moves the model. The model changes only
+// when one is sent. Changing it changes staff pay and the price breakdown, so
+// the link asks first. Nobody is ever prompted to use it. The money
 // moves the same way as "Price needs a check" (lib/price-check-db.ts): to the
 // service fee model the fee is carved out of the total less add ons; to the
 // gratuity model the service fee fields are cleared and the total is kept. An
@@ -51,13 +53,15 @@ export async function setBookedOnAndModel(
   const day = typeof input.booked_on === "string" ? input.booked_on.trim() : "";
   if (day && (!/^\d{4}-\d{2}-\d{2}$/.test(day) || !formDateToEvent(day))) return { ok: false, status: 400, error: "Enter a valid booked on date." };
   if (day && day > today) return { ok: false, status: 400, error: "The booked on date cannot be in the future." };
-  const model = input.pricing_model;
-  if (model !== "gratuity" && model !== "service_fee") return { ok: false, status: 400, error: "Pick a pricing model." };
+  const sent = input.pricing_model;
+  if (sent !== undefined && sent !== null && sent !== "gratuity" && sent !== "service_fee") return { ok: false, status: 400, error: "Pick a pricing model." };
+  if (!day && !sent) return { ok: false, status: 400, error: "Nothing to save." };
 
   const { data, error } = await supabase.from("sessions").select("*").eq("id", sessionId).maybeSingle();
   if (error) return { ok: false, status: 500, error: "Could not read the event. Try again." };
   if (!data) return { ok: false, status: 404, error: "Event not found." };
   const session = data as SessionRow & { booked_on?: string | null };
+  const model: PricingModel = sent === "gratuity" || sent === "service_fee" ? sent : sessionPricingModel(session);
   const changedModel = sessionPricingModel(session) !== model;
   const ed = (session.event_data ?? {}) as Record<string, unknown>;
   const row = session as typeof session & { event_type?: string | null; event_name?: string | null };
@@ -67,9 +71,10 @@ export async function setBookedOnAndModel(
   if (toNewBartenderOnly && isWeddingType([ed.event_type ?? row.event_type, ed.event_name ?? row.event_name].filter(Boolean).join(" "))) {
     return { ok: false, status: 400, error: BO_NO_WEDDINGS };
   }
-  const update: Record<string, unknown> = { pricing_model: model };
+  const update: Record<string, unknown> = {};
+  if (sent) update.pricing_model = model;
   if (day) update.booked_on = day;
-  if (changedModel || session.price_check) {
+  if (changedModel) {
     update.price_check = null;
     update.price_check_at = null;
   }

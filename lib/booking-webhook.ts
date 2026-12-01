@@ -7,9 +7,10 @@
 // always win over what package_summary says, and the total price is never
 // read from the summary.
 //
-// Two pricing models (lib/pricing-model.ts). A booking is on the service fee
-// model when pricing_model says so, or, with no pricing_model, when it sends
-// standard_price or addons_total. On a service fee booking:
+// Every new booking is on the service fee model (lib/pricing-model.ts),
+// whatever it sends or leaves out for pricing_model, standard_price or
+// addons_total. Saved gratuity events are never touched here: the webhook only
+// ever creates new sessions. On a booking:
 //   - the grand total is build_a_bar_price, official_total_price, total_price
 //     or package_price, in that order. package_price is the GRAND TOTAL here,
 //     never the package alone. Totals more than $1 apart flag the price.
@@ -17,13 +18,12 @@
 //     number_of_bartenders.
 //   - gratuity, tip_per_bartender and the summary's "Gratuity:" line are not read.
 //   - a promo code is stored as sent and never decoded.
-// Gratuity model bookings read exactly what they always did.
 
 import { parseTipJar } from "@/lib/price-change";
 import { normalizePhone } from "@/lib/team/codes";
 import { formatClock, parseClock } from "@/lib/team/time";
 import { isBlank } from "@/lib/blank";
-import { bookingPricingModel, type PricingModel } from "@/lib/pricing-model";
+import type { PricingModel } from "@/lib/pricing-model";
 import { SERVICE_FEE_PACKAGES, serviceFeePackage } from "@/lib/service-fee";
 
 export { parseTipJar };
@@ -304,10 +304,9 @@ export interface Booking {
   packagePriceCents: number | null; // gratuity model only: the package alone. Never set on a service fee booking.
   customPriceCents: number | null;
   depositPaidCents: number | null;
-  // Which pricing model, and why it needs a check when it was not said.
+  // Always the service fee model for a new booking.
   pricingModel: PricingModel;
-  modelCheck: string | null;
-  // Service fee model only (null or false on a gratuity booking).
+  // The quote tool's fields.
   packageKey: string | null; // package_key, else package_type, as sent
   isWedding: boolean;
   standardPriceCents: number | null;
@@ -332,17 +331,23 @@ export function parseYesNo(v: unknown): boolean | null {
   return null;
 }
 
-/** The grand total keys of a service fee booking, first wins. */
-export const GRAND_TOTAL_KEYS = ["build_a_bar_price", "official_total_price", "total_price", "package_price"] as const;
+/** The grand total keys of a booking, first wins. "total" is the older key, still honored. */
+export const GRAND_TOTAL_KEYS = ["build_a_bar_price", "official_total_price", "total_price", "package_price", "total"] as const;
 
 /** Keys ending in _price that are money fields, not add on lines. */
 const NOT_ADDON_PRICE = new Set<string>([...GRAND_TOTAL_KEYS, "standard_price", "custom_price"]);
 
 const usd = (cents: number) => `$${(cents / 100).toLocaleString("en-US", { minimumFractionDigits: cents % 100 ? 2 : 0, maximumFractionDigits: 2 })}`;
 
-/** The grand total: the first of the keys sent, and a check when another one is more than $1 off. */
+/**
+ * The grand total: the first of the keys sent, and a check when another one is
+ * more than $1 off. A booking in the older shape (it sends a gratuity amount)
+ * means the package alone by package_price, so package_price is not a total there.
+ */
 export function grandTotal(body: Record<string, unknown>): { cents: number | null; source: string | null; check: string | null } {
-  const sent = GRAND_TOTAL_KEYS.map((k) => ({ k, c: parseMoneyCents(body[k]) })).filter((x): x is { k: (typeof GRAND_TOTAL_KEYS)[number]; c: number } => x.c !== null && x.c > 0);
+  const olderShape = (parseMoneyCents(body.gratuity) ?? 0) > 0;
+  const keys = olderShape ? GRAND_TOTAL_KEYS.filter((k) => k !== "package_price") : GRAND_TOTAL_KEYS;
+  const sent = keys.map((k) => ({ k, c: parseMoneyCents(body[k]) })).filter((x): x is { k: (typeof GRAND_TOTAL_KEYS)[number]; c: number } => x.c !== null && x.c > 0);
   if (sent.length === 0) return { cents: null, source: null, check: null };
   const first = sent[0];
   const off = sent.filter((x) => Math.abs(x.c - first.c) > 100);
@@ -368,27 +373,23 @@ function addonLines(body: Record<string, unknown>): Booking["addonLines"] {
   return out;
 }
 
-/** Every field cleaned, with package_summary filling only what the dedicated fields left missing. */
+/**
+ * Every field cleaned, with package_summary filling only what the dedicated
+ * fields left missing. Always the service fee model: pricing_model is not read,
+ * and a missing standard_price or addons_total never decides the model.
+ */
 export function readBooking(body: Record<string, unknown>): Booking {
-  const standardPriceCents = parseMoneyCents(body.standard_price);
-  const addonsTotalCents = parseMoneyCents(body.addons_total);
-  const { model, check: modelCheck } = bookingPricingModel({
-    pricingModel: clean(body.pricing_model),
-    hasStandardPrice: standardPriceCents !== null,
-    hasAddonsTotal: addonsTotalCents !== null,
-  });
-  const gratuityBooking = readGratuityBooking(body);
-  if (model === "gratuity") return { ...gratuityBooking, modelCheck };
-  return readServiceFeeBooking(body, gratuityBooking, standardPriceCents, addonsTotalCents);
+  return readServiceFeeBooking(body, readBaseFields(body), parseMoneyCents(body.standard_price), parseMoneyCents(body.addons_total));
 }
 
-/** A service fee booking: the gratuity reading, with the quote tool's keys and money on top. */
+/** A booking: the base fields, with the quote tool's keys and money on top. */
 function readServiceFeeBooking(body: Record<string, unknown>, g: Booking, standardPriceCents: number | null, addonsTotalCents: number | null): Booking {
   const total = grandTotal(body);
   const packageKey = clean(body.package_key) ?? clean(body.package_type);
   const key = serviceFeePackage(packageKey);
   const promo = clean(body.promo_code);
-  const tipJar = parseTipJar(clean(body.tip_jar)) ?? parseTipJar(clean(body.tip_jar_allowed));
+  // The tip jar is about the bar, not the price: the summary's Gratuity line still answers it when no field does.
+  const tipJar = parseTipJar(clean(body.tip_jar)) ?? parseTipJar(clean(body.tip_jar_allowed)) ?? g.tipJar;
   const kind = g.eventType ?? g.eventName ?? "";
   return {
     ...g,
@@ -404,7 +405,6 @@ function readServiceFeeBooking(body: Record<string, unknown>, g: Booking, standa
     discountCents: parseMoneyCents(body.discount_amount),
     packagePriceCents: null,
     pricingModel: "service_fee",
-    modelCheck: null,
     packageKey,
     isWedding: /wedding/i.test(kind) || key === "wedding",
     standardPriceCents,
@@ -420,8 +420,8 @@ function readServiceFeeBooking(body: Record<string, unknown>, g: Booking, standa
   };
 }
 
-/** Every field as a gratuity model booking reads it (unchanged from before the service fee model). */
-function readGratuityBooking(body: Record<string, unknown>): Booking {
+/** The base fields, read the way they always were; the service fee reading goes on top. */
+function readBaseFields(body: Record<string, unknown>): Booking {
   const rawSummary = typeof body.package_summary === "string" && clean(body.package_summary) !== null ? body.package_summary : null;
   const sum = parsePackageSummary(rawSummary);
   const eventType = clean(body.event_type);
@@ -455,7 +455,6 @@ function readGratuityBooking(body: Record<string, unknown>): Booking {
     customPriceCents: parseMoneyCents(body.custom_price),
     depositPaidCents: parseMoneyCents(body.deposit_paid),
     pricingModel: "gratuity",
-    modelCheck: null,
     packageKey: null,
     isWedding: false,
     standardPriceCents: null,
@@ -520,6 +519,5 @@ export function cityFallback(session: Record<string, unknown>): string {
 /** The text every alert admin gets when a new booking is saved with "Price needs a check". */
 export function priceCheckAlertText(b: Booking, sessionId: string, reason: string, link: string): string {
   const who = [b.name ?? b.email, b.eventDate, b.packageType].filter(Boolean).join(", ");
-  const model = b.pricingModel === "service_fee" ? "service fee model" : "gratuity model";
-  return `Price needs a check on a new booking: ${who || `session ${sessionId}`}. Saved on the ${model}. ${reason} Event page: ${link}`;
+  return `Price needs a check on a new booking: ${who || `session ${sessionId}`}. ${reason} Event page: ${link}`;
 }
