@@ -208,6 +208,9 @@ const STAFF_CHANGE_FIELDS = new Set([
   "package", "bartenders", "theme", "event_colors", "allergies", "special_requests", "team_notes", "day_of_contact_name", "beer",
   "wine", "client_providing_beer_wine", "beer_and_wine_details", "dual_bar_setup", "extra_bottles", "dive_menu_requested", "dive_set_menu",
   "dive_menu_card", "drinking_pace",
+  // Arrive by as staff see it, when an admin edit moved it (lib/event-updates.ts arriveByNote).
+  // The client's name, email and phone are never here: staff see the first name only, on the page.
+  "arrive_by",
 ]);
 
 /** True for fields staff see, so client updates to anything else do not text them. */

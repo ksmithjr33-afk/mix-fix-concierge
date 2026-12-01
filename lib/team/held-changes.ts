@@ -20,8 +20,8 @@ export const NEAR_EVENT_MS = 48 * 3_600_000;
 export const NEAR_EVENT_GRACE_MS = 15 * 60_000;
 export const MAX_LINES = 8;
 
-/** The date, service times, and the address: the bar turns red and says so. */
-export const TIME_PLACE_FIELDS = new Set(["event_date", "bar_service_start", "bar_service_end", "hours_booked", "event_address"]);
+/** The date, service times, Arrive by, and the address: the bar turns red and says so. */
+export const TIME_PLACE_FIELDS = new Set(["event_date", "bar_service_start", "bar_service_end", "hours_booked", "event_address", "arrive_by"]);
 export const TIME_PLACE_LINE = "The team has not been told about a time or location change.";
 
 export interface HeldRow {

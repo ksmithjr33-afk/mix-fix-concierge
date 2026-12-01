@@ -463,7 +463,7 @@ async function AdminEventPage({
             <div className="space-y-3">
               <WhatChanged v={v} />
               <EditableDetails sessionId={id} version={session.version} cards={editCards(v, ed, session)} packages={packages} locationExtra={venuePhotos} />
-              <DrinkSections v={v} />
+              <DrinkSections v={v} editHref={`/team/admin/e/${encodeURIComponent(id)}?tab=order`} />
               {v.lastUpdated && <p className="text-xs text-[#A39585] px-1">Last updated {v.lastUpdated}</p>}
             </div>
           )}

@@ -7,7 +7,8 @@ import {
   applyChanges,
   computeDeadlines,
   isDrinkField,
-  isPricedField,
+  ARRIVE_BY_NOTE,
+  isPricedChange,
   UPDATABLE_FIELDS,
   planUpdate,
   snapshotChanges,
@@ -38,6 +39,7 @@ import {
   type PriceChange,
 } from "@/lib/price-change";
 import { eventTimeZone } from "@/lib/team/markets";
+import { eventSchedule, formatClock } from "@/lib/team/time";
 import { withLog } from "@/lib/team/staffing-fix";
 import { addPending, unpriced, unpricedReason, type PricePendingInfo } from "@/lib/price-pending";
 import { packageKey, staffingFor } from "@/lib/pricing";
@@ -324,7 +326,7 @@ interface PreparedUpdate {
 function prepareUpdate(
   session: SessionRow & { event_data: EventData },
   partial: EventData,
-  options: { managerRequest?: string | null; now?: Date; ignoreCutoff?: boolean }
+  options: { managerRequest?: string | null; now?: Date; ignoreCutoff?: boolean; adminFields?: boolean }
 ): PreparedUpdate {
   // Sessions submitted before hours_booked was saved get it filled in here.
   const current = withHoursBooked(session.event_data, session);
@@ -339,6 +341,7 @@ function prepareUpdate(
     deadlines: planDeadlines,
     classicsOnly: isServiceFeeBartenderOnlyBooking(nextPkg, session),
     wasClassicsOnly: isServiceFeeBartenderOnlyBooking(current.package ?? session.package_type, session),
+    adminFields: options.adminFields,
   });
 
   let applied = plan.applied;
@@ -348,7 +351,8 @@ function prepareUpdate(
   let bookedComputed = false;
 
   const asked = applied?.changes ?? [];
-  const priced = asked.filter((c) => isPricedField(c.field));
+  // An admin's event type change is priced only when it makes the event a wedding or stops it being one.
+  const priced = asked.filter((c) => isPricedChange(c));
   if (priced.length > 0) {
     ({ booked, computed: bookedComputed } = resolveBookedPrice(session, current));
     const original =
@@ -385,7 +389,26 @@ function prepareUpdate(
     price = extraDrinksPrice(plan.acceptedExtras, price, booked, { pending: !!session.price_pending, version: session.version, now: options.now });
   }
 
+  // Admin edits: when Arrive by as staff see it moves (a new start time, the
+  // event type becoming a wedding, Arrive by set by hand or put back on
+  // automatic), the row says so, so the team's change text names it.
+  if (options.adminFields && applied) {
+    const note = arriveByNote(current, next);
+    if (note) {
+      const changes = [...applied.changes.filter((c) => c.field !== ARRIVE_BY_NOTE), note];
+      applied = { ...applied, changes, summary: summarizeRow({ ...applied, changes }) };
+    }
+  }
+
   return { current, deadlines, applied, requests: plan.requests, next, price, booked, bookedComputed, cutoffChanges: plan.cutoffChanges, diveMenuSet: plan.diveMenuSet, diveCardRefused: plan.diveCardRefused, diveCardOverMax: plan.diveCardOverMax, classicsRefused: plan.classicsRefused };
+}
+
+/** Arrive by before and after, as staff see it, when it moved. Null when it did not. */
+export function arriveByNote(before: EventData, after: EventData): FieldChange | null {
+  const a = eventSchedule(before).arrivalMin;
+  const b = eventSchedule(after).arrivalMin;
+  const show = (m: number | null) => (m === null ? null : formatClock(m));
+  return show(a) === show(b) ? null : { field: ARRIVE_BY_NOTE, old: show(a), new: show(b) };
 }
 
 /**
@@ -507,11 +530,11 @@ export async function quoteEventUpdate(
   sessionId: string,
   partial: EventData,
   now?: Date,
-  opts: { ignoreCutoff?: boolean } = {}
+  opts: { ignoreCutoff?: boolean; adminFields?: boolean } = {}
 ): Promise<QuoteResult | null> {
   const session = await getSession(sessionId);
   if (!session || session.status !== "submitted" || !session.event_data) return null;
-  const prep = prepareUpdate(session as SessionRow & { event_data: EventData }, partial, { now, ignoreCutoff: opts.ignoreCutoff });
+  const prep = prepareUpdate(session as SessionRow & { event_data: EventData }, partial, { now, ignoreCutoff: opts.ignoreCutoff, adminFields: opts.adminFields });
   const listHold =
     !opts.ignoreCutoff && prep.deadlines.withinSixDays && !!prep.applied && listWouldChange(prep.current, prep.next).changed && (await autoSendOn());
   return {
@@ -559,6 +582,8 @@ export async function applyEventUpdate(
     priceOverride?: (engine: PriceChange) => PriceChange;
     customTotal?: boolean; // the admin typed the new total
     editor?: AdminEditor | null;
+    // Admin edits only: the event type, the client's details, and Arrive by set by hand (ADMIN_ONLY_FIELDS).
+    adminFields?: boolean;
     // Refuse to save when someone else changed the event since this version was read.
     expectedVersion?: number;
     // A price the client says they were quoted, for the price pending summary.
@@ -645,6 +670,11 @@ export async function applyEventUpdate(
       if (touched.has("guest_count")) sessionUpdate.guest_count = String(next.guest_count ?? "");
       if (touched.has("package")) sessionUpdate.package_type = next.package;
       if (touched.has("hours_booked")) sessionUpdate.hours_booked = String(next.hours_booked ?? "");
+      // Admin edits of the event type and the client's details (ADMIN_ONLY_FIELDS).
+      if (touched.has("event_type")) sessionUpdate.event_type = next.event_type ?? null;
+      if (touched.has("client_name")) sessionUpdate.name = next.client_name ?? null;
+      if (touched.has("email")) sessionUpdate.email = next.email ?? null;
+      if (touched.has("client_phone")) sessionUpdate.phone = next.client_phone ?? null;
       if (price && booked) {
         sessionUpdate.booked_price =
           price.new_total !== null

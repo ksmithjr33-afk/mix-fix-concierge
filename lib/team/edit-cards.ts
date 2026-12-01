@@ -1,9 +1,10 @@
 // The manager view's Details cards with an Edit next to each field: what each
-// row shows, the value its input starts from, and which input it gets. Read
-// only rows (client, arrive by, also working, The Mix Fix line) have no field.
-// Pure, no database.
+// row shows, the value its input starts from, and which input it gets. The
+// only read only rows are Also working (the Team tab) and The Mix Fix line.
+// Admins and managers only: the Client card has the client's full name, email
+// and phone, which staff never see (lib/team/event-view.ts). Pure, no database.
 
-import { FIELD_SPECS, formValue, type AdminEditField, type EditCard, type FieldKind } from "@/lib/team/admin-edit";
+import { arrivalByHand, clientFullName, EVENT_TYPE_CHOICES, FIELD_SPECS, formValue, splitName, type AdminEditField, type EditCard, type FieldKind, type SessionNames } from "@/lib/team/admin-edit";
 import type { StaffEventView } from "@/lib/team/event-view";
 
 export interface EditRow {
@@ -15,6 +16,9 @@ export interface EditRow {
   value?: string; // the input's starting value (formValue)
   confirm?: boolean; // priced or the date: confirm with the price before saving
   priced?: boolean;
+  tag?: string; // Arrive by: "Automatic" or "Set by hand"
+  reset?: { label: string; value: string }; // Arrive by set by hand: "Use automatic" saves value
+  choices?: string[]; // Event type: the pick list (Other is added by the input)
 }
 
 export interface EditCardData {
@@ -23,7 +27,7 @@ export interface EditCardData {
   rows: EditRow[];
 }
 
-const TITLES: Record<EditCard, string> = { event: "Event", location: "Location", contact: "Day of contact", style: "Style and notes" };
+const TITLES: Record<EditCard, string> = { event: "Event", client: "Client", location: "Location", contact: "Day of contact", style: "Style and notes" };
 
 const yesNo = (v: unknown) => (v === true ? "Yes" : v === false ? "No" : "");
 const str = (v: unknown) => (v === null || v === undefined ? "" : String(v).trim());
@@ -33,8 +37,26 @@ function telHref(phone: string): string {
 }
 
 /** What a field shows on its card, the way the bartender view words it where it has the field. */
-function displayOf(field: AdminEditField, v: StaffEventView, ed: Record<string, unknown>): { display: string; href?: string } {
+function displayOf(field: AdminEditField, v: StaffEventView, ed: Record<string, unknown>, session: SessionNames): { display: string; href?: string } {
   switch (field) {
+    case "event_type":
+      return { display: v.eventType };
+    case "arrival_time":
+      return { display: v.arrival };
+    case "client_first_name":
+      return { display: splitName(clientFullName(ed, session)).first };
+    case "client_last_name":
+      return { display: splitName(clientFullName(ed, session)).last };
+    case "email": {
+      const email = str(ed.email ?? session.email);
+      return { display: email, href: email ? `mailto:${email}` : undefined };
+    }
+    case "client_phone": {
+      const phone = str(ed.client_phone ?? session.phone);
+      return { display: phone, href: phone ? telHref(phone) : undefined };
+    }
+    case "team_notes":
+      return { display: str(ed.team_notes) };
     case "event_name":
       return { display: v.eventName };
     case "event_date":
@@ -77,7 +99,8 @@ function displayOf(field: AdminEditField, v: StaffEventView, ed: Record<string, 
     case "allergies":
       return { display: v.allergies.join(", ") || "None" };
     case "special_requests":
-      return { display: v.specialRequests || "None" };
+      // Team notes have their own row here (staff see the two together).
+      return { display: str(ed.special_requests) || "None" };
     case "beer":
     case "wine":
     case "client_providing_beer_wine":
@@ -88,27 +111,27 @@ function displayOf(field: AdminEditField, v: StaffEventView, ed: Record<string, 
   }
 }
 
-export function editCards(
-  v: StaffEventView,
-  ed: Record<string, unknown>,
-  session: { event_date?: string | null; guest_count?: unknown; package_type?: unknown } = {}
-): EditCardData[] {
+export function editCards(v: StaffEventView, ed: Record<string, unknown>, session: SessionNames = {}): EditCardData[] {
   const fieldRow = (field: AdminEditField): EditRow => {
     const s = FIELD_SPECS.find((f) => f.field === field)!;
-    return { label: s.label, ...displayOf(field, v, ed), field, kind: s.kind, value: formValue(field, ed, session, v.bartenders), confirm: s.confirm, priced: s.priced };
+    const row: EditRow = { label: s.label, ...displayOf(field, v, ed, session), field, kind: s.kind, value: formValue(field, ed, session, v.bartenders), confirm: s.confirm, priced: s.priced };
+    if (field === "arrival_time") {
+      const byHand = arrivalByHand(ed);
+      row.tag = byHand ? "Set by hand" : "Automatic";
+      if (byHand) row.reset = { label: "Use automatic", value: "" };
+    }
+    if (field === "event_type") row.choices = EVENT_TYPE_CHOICES;
+    return row;
   };
   const fields = (card: EditCard) => FIELD_SPECS.filter((f) => f.card === card).map((f) => fieldRow(f.field));
   const readOnly = (label: string, display: string, href?: string): EditRow => ({ label, display, href });
 
   const event = fields("event");
-  // Read only rows sit where the bartender view has them.
-  event.splice(1, 0, readOnly("Event type", v.eventType), readOnly("Client", v.clientFirstName));
-  const at = event.findIndex((r) => r.field === "bar_service_start");
-  event.splice(at, 0, readOnly("Arrive by", v.arrival));
   if (v.teammates.length) event.push(readOnly("Also working", v.teammates.join(", ")));
 
   return [
     { id: "event", title: TITLES.event, rows: event },
+    { id: "client", title: TITLES.client, rows: fields("client") },
     { id: "location", title: TITLES.location, rows: fields("location") },
     { id: "contact", title: TITLES.contact, rows: [...fields("contact"), readOnly("The Mix Fix", v.mixFixLine, telHref(v.mixFixLine))] },
     { id: "style", title: TITLES.style, rows: fields("style") },

@@ -14,7 +14,7 @@ import { withHoursBooked } from "@/lib/price-change";
 import { changeRequestFields } from "@/lib/client-list";
 import { notifyStaffOfUpdate } from "@/lib/team/assignments-db";
 import { deliveryFields, type DeliveryListOptions } from "@/lib/client-list-db";
-import { computeDeadlines } from "@/lib/event-diff";
+import { computeDeadlines, fieldLabel, formatValue } from "@/lib/event-diff";
 import { syncOrderSheet } from "@/lib/order-sheet-db";
 import { isCalendarOnly, CALENDAR_ONLY_SKIP } from "@/lib/calendar-only";
 import { scrubHostContact } from "@/lib/partners/rules";
@@ -25,6 +25,37 @@ export interface DeliveryResult {
   note_created: boolean;
   webhook_sent: boolean;
   error: string | null;
+}
+
+/**
+ * An admin or manager edit of the client's name, email or phone (the Client
+ * card): never sent to the GHL update webhook, so no GHL workflow runs and
+ * nothing reaches the client. Recorded on the row so a retry never sends it.
+ */
+export const CLIENT_DETAILS_SKIP = "Client details edit: not sent to GHL, nothing goes to the client";
+
+/**
+ * The Client card's edits: a note on the client's GHL contact, found by the
+ * email it had before the edit (GHL still knows them by it), and no webhook.
+ * The GHL contact itself is not changed here. Never throws.
+ */
+export async function deliverClientDetailsEdit(session: SessionRow, rows: EventUpdateRow[], emailBefore: string, editorName: string): Promise<void> {
+  for (const row of rows) {
+    const lines = (row.changes ?? []).map((c) => `${fieldLabel(c.field)}: from ${formatValue(c.old)} to ${formatValue(c.new)}`);
+    const text = [`Client details changed by ${editorName || "an admin"} in the team portal.`, ...lines, "Not sent to the client. Update the GHL contact by hand if it should change there too."].join("\n");
+    let noteCreated = false;
+    let reason: string | null = null;
+    if (!isCalendarOnly(session) && emailBefore) {
+      const note = await createNoteByEmail(emailBefore, text).catch((err) => ({ success: false, contactId: null, reason: err instanceof Error ? err.message : String(err) }));
+      noteCreated = note.success;
+      if (!noteCreated) reason = `GHL note not created: ${note.reason ?? "unknown"}`;
+    }
+    const { error } = await supabase
+      .from("event_updates")
+      .update({ note_created: noteCreated, webhook_sent: false, webhook_error: reason ? `${CLIENT_DETAILS_SKIP}; ${reason}` : CLIENT_DETAILS_SKIP })
+      .eq("id", row.id);
+    if (error) console.error(`[update-webhook] session ${session.id} update ${row.id}: could not save client details status:`, error.message);
+  }
 }
 
 export async function postWebhook(url: string, payload: Record<string, unknown>): Promise<string | null> {
@@ -218,5 +249,6 @@ export async function getUndeliveredUpdates(sessionId: string, updateIds?: strin
   const { data, error } = await query;
   if (error) throw new Error(`event_updates lookup failed: ${error.message}`);
   // Rows skipped while the event was calendar only stay unsent, even after client messages are turned on.
-  return ((data as (EventUpdateRow & { webhook_error?: string | null })[]) ?? []).filter((r) => r.webhook_error !== CALENDAR_ONLY_SKIP);
+  // Client details edits are never sent (deliverClientDetailsEdit).
+  return ((data as (EventUpdateRow & { webhook_error?: string | null })[]) ?? []).filter((r) => r.webhook_error !== CALENDAR_ONLY_SKIP && !String(r.webhook_error ?? "").startsWith(CLIENT_DETAILS_SKIP));
 }

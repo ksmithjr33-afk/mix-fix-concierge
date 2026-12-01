@@ -4,7 +4,8 @@
 
 import { SERVICE_FEE_TEXT, splitFromCustom } from "@/lib/service-fee";
 import { serviceFeeBreakdown, type PriceChange } from "@/lib/price-change";
-import { eventDay, parseClock } from "@/lib/team/time";
+import { eventDay, eventSchedule, parseClock } from "@/lib/team/time";
+import { normalizePhone } from "@/lib/team/codes";
 
 /**
  * The only fields an admin may change, on the "Edit everything" form or one at
@@ -43,6 +44,14 @@ export const ADMIN_EDIT_FIELDS = [
   "extra_bottles",
   "drinking_pace",
   "dual_bar_setup",
+  "team_notes",
+  // Admin and manager only (ADMIN_ONLY_FIELDS in lib/event-diff.ts): never the client or the concierge.
+  "event_type",
+  "arrival_time", // Arrive by set by hand; empty puts it back on automatic
+  "client_first_name", // first and last name save together as client_name
+  "client_last_name",
+  "email",
+  "client_phone",
 ] as const;
 
 export type AdminEditField = (typeof ADMIN_EDIT_FIELDS)[number];
@@ -50,9 +59,9 @@ export type AdminEditField = (typeof ADMIN_EDIT_FIELDS)[number];
 export const isAdminEditField = (v: unknown): v is AdminEditField => typeof v === "string" && (ADMIN_EDIT_FIELDS as readonly string[]).includes(v);
 
 /** The input each field gets when it is edited in place. */
-export type FieldKind = "text" | "longtext" | "date" | "time" | "number" | "package" | "yesno" | "venue" | "list";
+export type FieldKind = "text" | "longtext" | "date" | "time" | "number" | "package" | "yesno" | "venue" | "list" | "eventtype" | "arrival" | "email" | "phone";
 
-export type EditCard = "event" | "location" | "contact" | "style";
+export type EditCard = "event" | "client" | "location" | "contact" | "style";
 
 export interface FieldSpec {
   field: AdminEditField;
@@ -70,12 +79,18 @@ const spec = (field: AdminEditField, label: string, card: EditCard, kind: FieldK
 /** Every field editable in place, in the order the Details cards show them. */
 export const FIELD_SPECS: FieldSpec[] = [
   spec("event_name", "Event name", "event", "text"),
+  spec("event_type", "Event type", "event", "eventtype"),
   spec("event_date", "Date", "event", "date", false, true),
+  spec("arrival_time", "Arrive by", "event", "arrival"),
   spec("bar_service_start", "Bar service start", "event", "time", true),
   spec("bar_service_end", "Bar service end", "event", "time", true),
   spec("guest_count", "Guest count", "event", "number", true),
   spec("package", "Package", "event", "package", true),
   spec("bartenders", "Bartenders", "event", "number", true),
+  spec("client_first_name", "First name", "client", "text"),
+  spec("client_last_name", "Last name", "client", "text"),
+  spec("email", "Email", "client", "email"),
+  spec("client_phone", "Phone", "client", "phone"),
   spec("event_address", "Address", "location", "text"),
   spec("venue_type", "Venue type", "location", "venue"),
   spec("indoor_outdoor", "Bar setting", "location", "text"),
@@ -96,6 +111,7 @@ export const FIELD_SPECS: FieldSpec[] = [
   spec("beer_and_wine_details", "Beer and wine details", "style", "longtext"),
   spec("drinking_pace", "Drinking pace", "style", "text"),
   spec("special_requests", "Special requests", "style", "longtext"),
+  spec("team_notes", "Team notes", "style", "longtext"),
   spec("extra_bottles", "Client note on bottles", "style", "longtext"),
 ];
 
@@ -106,21 +122,102 @@ export function fieldSpec(field: AdminEditField): FieldSpec {
 /** "18:30" from a stored time ("6:30pm"), for a time input. */
 function formTime(v: unknown): string {
   const m = parseClock(v);
-  if (m === null) return "";
-  const n = m % 1440;
+  return m === null ? "" : hhmm(m);
+}
+
+/** Minutes after midnight (any day) as "HH:MM". */
+function hhmm(m: number): string {
+  const n = ((m % 1440) + 1440) % 1440;
   return `${String(Math.floor(n / 60)).padStart(2, "0")}:${String(n % 60).padStart(2, "0")}`;
 }
 
 const plain = (v: unknown) => (v === null || v === undefined ? "" : String(v));
 
 /**
+ * The event types on the pick list: the ones bookings come in with. Anything
+ * else is Other, typed. A wedding type gets the wedding setup (Arrive by 3
+ * hours before service instead of 2) and the wedding price.
+ */
+export const EVENT_TYPE_CHOICES = [
+  "Birthday Party",
+  "Wedding or Reception",
+  "Engagement Party",
+  "Rehearsal Dinner",
+  "Bridal Shower",
+  "Baby Shower",
+  "Graduation Party",
+  "Retirement Party",
+  "Holiday Party",
+  "Corporate or Work Event",
+  "Fundraiser or Gala",
+  "Social Gathering",
+  "House Party",
+];
+
+export interface SessionNames {
+  event_date?: string | null;
+  guest_count?: unknown;
+  package_type?: unknown;
+  // The booking's own columns: the client's details when event_data has none.
+  name?: string | null;
+  email?: string | null;
+  phone?: string | null;
+}
+
+/** The client's full name, from event_data, else the booking. */
+export function clientFullName(ed: Record<string, unknown>, session: SessionNames = {}): string {
+  return String(ed.client_name ?? session.name ?? "").trim().replace(/\s+/g, " ");
+}
+
+/** "Alex" and "Butler" from "Alex Butler": the first word, and the rest. */
+export function splitName(full: string): { first: string; last: string } {
+  const words = full.trim().split(/\s+/).filter(Boolean);
+  return { first: words[0] ?? "", last: words.slice(1).join(" ") };
+}
+
+/** True when Arrive by was typed by an admin (here or on Add event), not worked out from the service start. */
+export const arrivalByHand = (ed: Record<string, unknown>): boolean => parseClock(ed.arrival_time) !== null;
+
+export const ARRIVAL_RULE = "Arrive by must be before bar service starts, and no more than 6 hours before.";
+
+/**
+ * Why Arrive by set by hand does not fit this service start, or null. A start
+ * change never moves it, so a start that lands at or before it is refused.
+ */
+export function arrivalProblem(start: unknown, arrival: unknown, o: { startChanged?: boolean } = {}): string | null {
+  const s = parseClock(start);
+  const a = parseClock(arrival);
+  if (s === null || a === null) return null;
+  const lead = (((s - a) % 1440) + 1440) % 1440;
+  if (o.startChanged) {
+    // Only refused when the hand set time would land at or after the new start.
+    return lead === 0 || lead > 12 * 60 ? "Arrive by was set by hand and would be after the new start. Change Arrive by first, or put it back on automatic." : null;
+  }
+  return lead === 0 || lead > 6 * 60 ? ARRIVAL_RULE : null;
+}
+
+/**
  * A field's stored value as its input holds it: a date as YYYY-MM-DD, a time
  * as HH:MM, yes or no as "yes" / "no" / "" (not answered), allergies as
  * "nuts, shellfish". The inverse of cleanAdminEdit.
  */
-export function formValue(field: AdminEditField, ed: Record<string, unknown>, session: { event_date?: string | null; guest_count?: unknown; package_type?: unknown } = {}, bartenders?: number | null): string {
+export function formValue(field: AdminEditField, ed: Record<string, unknown>, session: SessionNames = {}, bartenders?: number | null): string {
   const v = ed[field];
   switch (field) {
+    case "arrival_time": {
+      // Set by hand: that time. Automatic: the time it works out to, so the input starts there.
+      if (arrivalByHand(ed)) return formTime(v);
+      const m = eventSchedule(ed).arrivalMin;
+      return m === null ? "" : hhmm(m);
+    }
+    case "client_first_name":
+      return splitName(clientFullName(ed, session)).first;
+    case "client_last_name":
+      return splitName(clientFullName(ed, session)).last;
+    case "email":
+      return plain(v ?? session.email);
+    case "client_phone":
+      return plain(v ?? session.phone);
     case "event_date":
       return eventDay(ed.event_date ?? session.event_date) ?? "";
     case "bar_service_start":
@@ -186,7 +283,7 @@ export type CleanEdit = { ok: true; partial: Record<string, unknown> } | { ok: f
  * The fields an admin changed, cleaned. Unknown fields (signature drinks
  * included) are dropped. Each value is checked and put in the stored format.
  */
-export function cleanAdminEdit(raw: unknown, currentPackage: unknown, model?: unknown): CleanEdit {
+export function cleanAdminEdit(raw: unknown, currentPackage: unknown, model?: unknown, current: Record<string, unknown> = {}, session: SessionNames = {}): CleanEdit {
   if (!raw || typeof raw !== "object") return { ok: false, error: "Nothing to save." };
   const input = raw as Record<string, unknown>;
   const partial: Record<string, unknown> = {};
@@ -194,6 +291,57 @@ export function cleanAdminEdit(raw: unknown, currentPackage: unknown, model?: un
     if (!(field in input)) continue;
     const v = input[field];
     switch (field) {
+      case "event_type": {
+        const t = String(v ?? "").trim().replace(/\s+/g, " ");
+        if (!t) return { ok: false, error: "Pick an event type, or pick Other and type it." };
+        partial[field] = t.slice(0, 100);
+        break;
+      }
+      case "arrival_time": {
+        const raw = String(v ?? "").trim();
+        if (raw === "" || raw === "auto") {
+          partial[field] = null; // back on automatic
+          break;
+        }
+        const t = formTimeToEvent(raw);
+        if (!t) return { ok: false, error: "Enter a valid Arrive by time." };
+        const problem = arrivalProblem("bar_service_start" in input ? formTimeToEvent(String(input.bar_service_start ?? "")) : current.bar_service_start, t);
+        if (problem) return { ok: false, error: problem };
+        partial[field] = t;
+        break;
+      }
+      case "client_first_name":
+      case "client_last_name": {
+        const t = String(v ?? "").trim().replace(/\s+/g, " ");
+        const was = splitName(clientFullName({ ...current, ...("client_name" in partial ? { client_name: partial.client_name } : {}) }, session));
+        if (field === "client_first_name") {
+          if (!t) return { ok: false, error: "Enter the client's first name." };
+          if (t.includes(" ")) return { ok: false, error: "Put only the first name here. A second word goes in Last name." };
+        }
+        const next = field === "client_first_name" ? { first: t, last: was.last } : { first: was.first, last: t };
+        partial.client_name = [next.first, next.last].filter(Boolean).join(" ").slice(0, 200);
+        break;
+      }
+      case "email": {
+        const t = String(v ?? "").trim().toLowerCase();
+        if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(t)) return { ok: false, error: "Enter a valid email." };
+        partial[field] = t.slice(0, 200);
+        break;
+      }
+      case "client_phone": {
+        const t = String(v ?? "").trim();
+        if (!t) {
+          partial[field] = "";
+          break;
+        }
+        const n = normalizePhone(t);
+        if (!n) return { ok: false, error: "Enter a phone number with 10 digits." };
+        partial[field] = n;
+        break;
+      }
+      case "team_notes":
+        partial[field] = String(v ?? "").trim().slice(0, 4000);
+        break;
       case "event_date": {
         const d = formDateToEvent(String(v ?? ""));
         if (!d) return { ok: false, error: "Enter a valid event date." };
@@ -204,6 +352,11 @@ export function cleanAdminEdit(raw: unknown, currentPackage: unknown, model?: un
       case "bar_service_end": {
         const t = formTimeToEvent(String(v ?? ""));
         if (!t) return { ok: false, error: `Enter a valid bar service ${field.endsWith("start") ? "start" : "end"} time.` };
+        // Arrive by set by hand stays put when the start moves, so a start at or before it is refused.
+        if (field === "bar_service_start" && !("arrival_time" in input) && arrivalByHand(current)) {
+          const problem = arrivalProblem(t, current.arrival_time, { startChanged: true });
+          if (problem) return { ok: false, error: problem };
+        }
         partial[field] = t;
         break;
       }

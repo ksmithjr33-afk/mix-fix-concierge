@@ -21,10 +21,59 @@ const editBtn = "shrink-0 inline-flex min-h-[44px] min-w-[44px] items-center jus
 
 export const LEAVE_MESSAGE = "You have an unsaved change. Leave without saving it?";
 
+/** The event type: a pick list of the usual types, and Other with a text box for anything else. */
+function EventTypeInput({ row, value, onChange }: { row: EditRow; value: string; onChange: (v: string) => void }) {
+  const choices = row.choices ?? [];
+  const [other, setOther] = useState(!!value && !choices.includes(value));
+  const picked = other ? "__other" : choices.includes(value) ? value : "";
+  return (
+    <div className="space-y-2">
+      <select
+        id={`edit-${row.field}`}
+        className={editInput}
+        value={picked}
+        autoFocus
+        aria-label={row.label}
+        onChange={(e) => {
+          if (e.target.value === "__other") {
+            setOther(true);
+            onChange(choices.includes(value) ? "" : value);
+          } else {
+            setOther(false);
+            onChange(e.target.value);
+          }
+        }}
+      >
+        {!picked && <option value="">Pick one</option>}
+        {choices.map((c) => (
+          <option key={c} value={c}>
+            {c}
+          </option>
+        ))}
+        <option value="__other">Other</option>
+      </select>
+      {other && <input className={editInput} value={value} onChange={(e) => onChange(e.target.value)} placeholder="Type the event type" aria-label="Other event type" />}
+    </div>
+  );
+}
+
 function FieldInput({ row, value, onChange, packages }: { row: EditRow; value: string; onChange: (v: string) => void; packages: string[] }) {
   const id = `edit-${row.field}`;
   const common = { id, className: editInput, value, autoFocus: true, "aria-label": row.label };
   switch (row.kind) {
+    case "eventtype":
+      return <EventTypeInput row={row} value={value} onChange={onChange} />;
+    case "arrival":
+      return (
+        <>
+          <input {...common} type="time" onChange={(e) => onChange(e.target.value)} />
+          <p className="text-xs text-[#6B5D52] mt-1">A time you type here is Set by hand: it stays put when the service start changes.</p>
+        </>
+      );
+    case "email":
+      return <input {...common} type="email" inputMode="email" autoComplete="off" onChange={(e) => onChange(e.target.value)} />;
+    case "phone":
+      return <input {...common} type="tel" inputMode="tel" autoComplete="off" onChange={(e) => onChange(e.target.value)} />;
     case "longtext":
     case "list":
       return (
@@ -196,17 +245,32 @@ export default function EditableDetails({
     [sessionId, ver, sendList, router]
   );
 
+  // "Use automatic" on Arrive by set by hand: opens the row on its confirm step with the automatic time.
+  const backToReset = async (row: EditRow) => {
+    if (dirty && open !== row.field && !window.confirm(LEAVE_MESSAGE)) return;
+    reset();
+    setSaved(null);
+    setOpen(row.field!);
+    setDraft(row.reset!.value);
+    await check(row, row.reset!.value);
+  };
+
   const save = async () => {
     if (!openRow || !open) return;
     if (!dirty) {
       reset();
       return;
     }
+    await check(openRow, draft);
+  };
+
+  const check = async (row: EditRow, value: string) => {
+    const field = row.field!;
     setBusy(true);
     setError("");
     let p: Preview | null = null;
     try {
-      p = await fetchPreview(sessionId, { [open]: draft });
+      p = await fetchPreview(sessionId, { [field]: value });
       setPreview(p);
       setPreviewError("");
     } catch (err) {
@@ -217,13 +281,14 @@ export default function EditableDetails({
     }
     setBusy(false);
     // Priced fields and the date confirm with the price; a change to the
-    // client's shopping list asks about sending it. Anything else saves now.
-    if (openRow.confirm || p.priced || p.listChanges) {
+    // client's shopping list asks about sending it; Arrive by moving (or set by
+    // hand and staying put) is said before saving. Anything else saves now.
+    if (row.confirm || p.priced || p.listChanges || p.arrivalNote || row.reset) {
       if (p.engineNewTotal === null && p.priced) setMode("pending");
       setStage("confirm");
       return;
     }
-    await post(open, draft, { mode: "keep" });
+    await post(field, value, { mode: "keep" });
   };
 
   const priced = !!openRow?.priced || !!preview?.priced;
@@ -243,7 +308,10 @@ export default function EditableDetails({
                 <div className="py-1.5 border-b border-[#DDD5CC] last:border-0">
                   <div className="flex items-start justify-between gap-2">
                     <div className="min-w-0 flex-1 py-1">
-                      <dt className="text-xs text-[#A39585] uppercase tracking-wide mb-0.5">{r.label}</dt>
+                      <dt className="text-xs text-[#A39585] uppercase tracking-wide mb-0.5">
+                        {r.label}
+                        {r.tag && <span className="ml-2 normal-case tracking-normal rounded bg-[#EDE6DF] px-1.5 py-0.5 text-[11px] font-medium text-[#6B5D52]">{r.tag}</span>}
+                      </dt>
                       {!isOpen && (
                         <dd className="text-[15px] text-[#2C2420] whitespace-pre-wrap break-words">
                           {r.display ? (
@@ -262,9 +330,16 @@ export default function EditableDetails({
                       )}
                     </div>
                     {r.field && !isOpen && (
-                      <button type="button" className={editBtn} onClick={() => start(r)} aria-label={`Edit ${r.label}`}>
-                        Edit
-                      </button>
+                      <div className="flex shrink-0 items-start">
+                        {r.reset && (
+                          <button type="button" className={editBtn} onClick={() => backToReset(r)} disabled={busy}>
+                            {r.reset.label}
+                          </button>
+                        )}
+                        <button type="button" className={editBtn} onClick={() => start(r)} aria-label={`Edit ${r.label}`}>
+                          Edit
+                        </button>
+                      </div>
                     )}
                   </div>
                   {isOpen && (
@@ -279,6 +354,11 @@ export default function EditableDetails({
                       {stage === "confirm" && r.field === "event_date" && !preview?.priced && (
                         <p className="rounded-xl border border-[#E3C9A0] bg-[#FFF8EC] px-3 py-2 text-sm text-[#2C2420]">
                           The pricing engine does not price a date change, so the total stays {money(preview?.bookedTotal ?? null)}. Confirm to save.
+                        </p>
+                      )}
+                      {stage === "confirm" && preview?.arrivalNote && (
+                        <p className="rounded-xl border border-[#E3C9A0] bg-[#FFF8EC] px-3 py-2 text-sm text-[#2C2420]" data-arrival-note>
+                          {preview.arrivalNote}
                         </p>
                       )}
                       {stage === "confirm" && priced && <PriceFieldset mode={mode} setMode={setMode} manual={manual} setManual={setManual} preview={preview} previewError={previewError} />}
@@ -324,13 +404,14 @@ export default function EditableDetails({
 
 /** The new value as the confirm line shows it. */
 function shownValue(r: EditRow, v: string): string {
+  if (r.kind === "arrival" && !v.trim()) return "Automatic";
   if (r.kind === "yesno") return v === "yes" ? "Yes" : v === "no" ? "No" : "Not set";
   if (r.kind === "venue") return v === "private_residence" ? "Private residence" : v === "venue" ? "Venue" : v;
   if (r.kind === "date" && /^\d{4}-\d{2}-\d{2}$/.test(v)) {
     const [y, m, d] = v.split("-").map(Number);
     return new Date(Date.UTC(y, m - 1, d)).toLocaleDateString("en-US", { timeZone: "UTC", weekday: "long", month: "long", day: "numeric", year: "numeric" });
   }
-  if (r.kind === "time" && /^\d{2}:\d{2}$/.test(v)) {
+  if ((r.kind === "time" || r.kind === "arrival") && /^\d{2}:\d{2}$/.test(v)) {
     const [h, m] = v.split(":").map(Number);
     return `${h % 12 === 0 ? 12 : h % 12}:${String(m).padStart(2, "0")} ${h < 12 ? "AM" : "PM"}`;
   }

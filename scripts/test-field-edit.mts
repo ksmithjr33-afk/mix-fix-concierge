@@ -75,6 +75,7 @@ function baseEvent(extra: Record<string, unknown> = {}) {
     client_name: "Alex Butler",
     email: "alex@example.com",
     phone: "+12145550199",
+    client_phone: "+12145550199",
     event_type: "Birthday",
     event_name: "Alex's 40th",
     event_date: DATE,
@@ -105,6 +106,7 @@ function baseEvent(extra: Record<string, unknown> = {}) {
     dual_bar_setup: false,
     extra_bottles: "Bring an extra tequila",
     special_requests: "",
+    team_notes: "Bring the tall cooler",
     signature_drinks: [{ name: "Mule", base_spirit: "vodka", ingredients: ["2 oz vodka", "0.5 oz lime juice", "Top with ginger beer"], garnish: "lime wheel" }],
     ...extra,
   };
@@ -143,7 +145,11 @@ const staffTexts = () => calls.filter((c) => c.url === "https://hooks.test/staff
 
 // ----- Every field on the cards -----
 const specFields = edit.FIELD_SPECS.map((f) => f.field);
-check("Every field with an Edit saves through the client update path (in UPDATABLE_FIELDS)", specFields.every((f) => (diff.UPDATABLE_FIELDS as readonly string[]).includes(f)), specFields.filter((f) => !(diff.UPDATABLE_FIELDS as readonly string[]).includes(f)).join());
+// The client's first and last name save together as client_name.
+const savedAs = (f: string) => (f === "client_first_name" || f === "client_last_name" ? "client_name" : f);
+const pathFields = [...diff.UPDATABLE_FIELDS, ...diff.ADMIN_ONLY_FIELDS] as readonly string[];
+check("Every field with an Edit saves through the client update path (UPDATABLE_FIELDS, or ADMIN_ONLY_FIELDS for admin edits)", specFields.every((f) => pathFields.includes(savedAs(f))), specFields.filter((f) => !pathFields.includes(savedAs(f))).join());
+check("The admin only fields are never offered to the client or the concierge", diff.ADMIN_ONLY_FIELDS.every((f) => !(diff.UPDATABLE_FIELDS as readonly string[]).includes(f)));
 check("Every field with an Edit is an admin edit field", specFields.every((f) => edit.isAdminEditField(f)));
 check(
   "Style and notes has theme, colors, allergies, beer and wine, and special requests",
@@ -157,18 +163,19 @@ check(
 
 reset();
 const ed = session().event_data;
-const roundTrip = edit.FIELD_SPECS.filter((f) => {
-  const c = edit.cleanAdminEdit({ [f.field]: edit.formValue(f.field, ed, session() as never, 2) }, ed.package);
-  return !c.ok || !diff.sameValue(c.partial[f.field], f.field === "event_date" ? DATE : ed[f.field]);
+// Arrive by on automatic starts from the time it works out to (saving it is never sent unchanged); the name fields save as client_name.
+const roundTrip = edit.FIELD_SPECS.filter((f) => f.field !== "arrival_time").filter((f) => {
+  const c = edit.cleanAdminEdit({ [f.field]: edit.formValue(f.field, ed, session() as never, 2) }, ed.package, undefined, ed, session() as never);
+  return !c.ok || !diff.sameValue(c.partial[savedAs(f.field)], f.field === "event_date" ? DATE : ed[savedAs(f.field)]);
 });
 check("Each input starts from the stored value, and saving it unchanged stores the same value", roundTrip.length === 0, roundTrip.map((f) => f.field).join());
 
 const v = view.buildStaffEventView(session() as never, {});
 const built = cards.editCards(v, ed, session() as never);
-check("The cards are Event, Location, Day of contact, Style and notes", built.map((c) => c.title).join() === "Event,Location,Day of contact,Style and notes");
+check("The cards are Event, Client, Location, Day of contact, Style and notes", built.map((c) => c.title).join() === "Event,Client,Location,Day of contact,Style and notes");
 check("Every spec field has an Edit row on its card", edit.FIELD_SPECS.every((f) => built.find((c) => c.id === f.card)!.rows.some((r) => r.field === f.field)));
-check("Read only rows have no Edit", built[0].rows.filter((r) => !r.field).map((r) => r.label).join() === "Event type,Client,Arrive by");
-const styleRows = built[3].rows;
+check("Event type, Client and Arrive by have an Edit now: no read only rows on the Event card", built[0].rows.filter((r) => !r.field).length === 0 && ["event_type", "arrival_time"].every((f) => built[0].rows.some((r) => r.field === f)));
+const styleRows = built.find((c) => c.id === "style")!.rows;
 check("Rows show the stored values", styleRows.find((r) => r.field === "theme")?.display === "Gatsby" && styleRows.find((r) => r.field === "beer")?.display === "Yes" && styleRows.find((r) => r.field === "wine")?.display === "No" && styleRows.find((r) => r.field === "allergies")?.display === "nuts");
 
 // ----- One field saves through the same path -----
@@ -245,7 +252,7 @@ check("Hidden events are not edited in place", page.includes("{hidden || plannin
 check("Each save posts one field to the same route as Edit everything", ui.includes('fetch("/api/team/admin/event-edit"') && ui.includes("changes: { [field]: value }") && ui.includes("version: ver") && bulk.includes('fetch("/api/team/admin/event-edit"'));
 check("Only one field is open at a time", ui.includes("useState<AdminEditField | null>(null)") && ui.includes("if (dirty && open !== row.field && !window.confirm(LEAVE_MESSAGE)) return;"));
 check("Leaving the page with an unsaved field asks first", ui.includes('addEventListener("beforeunload"') && ui.includes('closest?.("a[href]")') && ui.includes("window.confirm(LEAVE_MESSAGE)"));
-check("Priced fields and the date confirm with the price before saving", ui.includes("openRow.confirm || p.priced") && ui.includes("<PriceFieldset") && ui.includes("Confirm and save"));
+check("Priced fields and the date confirm with the price before saving", ui.includes("row.confirm || p.priced") && ui.includes("<PriceFieldset") && ui.includes("Confirm and save"));
 check("Tap targets are at least 44px", ui.includes("min-h-[44px] min-w-[44px]") && bulk.includes("min-h-[44px]"));
 check("Edit everything stays as a small text link at the bottom", bulk.includes(">\n            Edit everything\n") && page.indexOf("<EditableDetails") < page.indexOf("<EditEvent"));
 check("The pending choice only shows when the engine cannot price it", src("app/team/admin/e/[id]/edit-price.tsx").includes("{engineCannotPrice(preview) && ("));

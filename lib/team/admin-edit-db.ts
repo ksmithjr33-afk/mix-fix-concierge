@@ -13,14 +13,15 @@
 import { applyEventUpdate, getSession, quoteEventUpdate, VersionConflictError } from "@/lib/event-updates";
 import { eventTimeZone } from "@/lib/team/markets";
 import { honoreeRefusal, isHonoree, surpriseActive, type SurpriseColumns } from "@/lib/partners/surprise";
-import { deliverEventUpdates } from "@/lib/update-delivery";
-import { applyChanges, isPricedField } from "@/lib/event-diff";
+import { deliverClientDetailsEdit, deliverEventUpdates } from "@/lib/update-delivery";
+import { applyChanges, ARRIVE_BY_NOTE, CLIENT_CONTACT_FIELDS, isPricedChange, type EventData } from "@/lib/event-diff";
+import { eventSchedule, formatClock } from "@/lib/team/time";
 import { isServiceFeeEvent, serviceFeeBreakdown, withHoursBooked } from "@/lib/price-change";
 import { recordedPayments } from "@/lib/team/business-db";
 import { knownBalance } from "@/lib/balance";
 import { autoSendOn, listWouldChange } from "@/lib/client-list-db";
 import { firstName, type StaffMember } from "@/lib/team/event-view";
-import { adminPrice, cleanAdminEdit, cleanPriceChoice } from "@/lib/team/admin-edit";
+import { adminPrice, arrivalByHand, cleanAdminEdit, cleanPriceChoice } from "@/lib/team/admin-edit";
 import { unpriced } from "@/lib/price-pending";
 import { barbackStatus } from "@/lib/package-extras";
 import { BO_NO_WEDDINGS, isServiceFeeBartenderOnlyBooking, isWeddingType } from "@/lib/bartender-only";
@@ -43,6 +44,9 @@ export interface AdminPreview {
   paidCents?: number | null;
   balanceNow?: number | null;
   balanceAfter?: number | null;
+  // Arrive by: "Arrive by moves from 4:00 PM to 3:00 PM." when the edit moves it,
+  // or "Arrive by was set by hand and did not move." when it would have moved on automatic.
+  arrivalNote?: string;
 }
 
 /**
@@ -50,14 +54,39 @@ export interface AdminPreview {
  * Checked when the edit changes the package or the event name, so a booking
  * the webhook saved and flagged can still have its other details edited.
  */
-function bartenderOnlyWedding(partial: Record<string, unknown>, session: NonNullable<Awaited<ReturnType<typeof getSession>>>): string | null {
-  if (!("package" in partial) && !("event_name" in partial)) return null;
+export function bartenderOnlyWedding(partial: Record<string, unknown>, session: NonNullable<Awaited<ReturnType<typeof getSession>>>): string | null {
+  if (!("package" in partial) && !("event_name" in partial) && !("event_type" in partial)) return null;
   const ed = (session.event_data ?? {}) as Record<string, unknown>;
   const row = session as typeof session & { event_type?: string | null; event_name?: string | null };
   const pkg = "package" in partial ? partial.package : ed.package ?? session.package_type;
   const name = "event_name" in partial ? partial.event_name : ed.event_name ?? row.event_name;
-  const kind = [ed.event_type ?? row.event_type, name].filter(Boolean).join(" ");
-  return isServiceFeeBartenderOnlyBooking(pkg, session) && isWeddingType(kind) ? BO_NO_WEDDINGS : null;
+  const type = "event_type" in partial ? partial.event_type : ed.event_type ?? row.event_type;
+  const kind = [type, name].filter(Boolean).join(" ");
+  if (!isServiceFeeBartenderOnlyBooking(pkg, session) || !isWeddingType(kind)) return null;
+  // Changing the type (or the name) on a Bartender Only event: the package has to change first.
+  return "package" in partial ? BO_NO_WEDDINGS : `${BO_NO_WEDDINGS} Change the package first.`;
+}
+
+/** What the confirm step says about Arrive by, or "" when it does not move and is not set by hand. */
+export function arrivalNote(current: EventData, next: EventData, changes: { field: string; old: unknown; new: unknown }[], partial: Record<string, unknown>): string {
+  const moved = changes.find((c) => c.field === ARRIVE_BY_NOTE);
+  if (moved && "arrival_time" in partial) return partial.arrival_time === null && moved.new ? `Back on automatic, Arrive by is ${moved.new}.` : "";
+  if (moved) return `Arrive by moves from ${moved.old ?? "not set"} to ${moved.new ?? "not set"}.`;
+  if (!arrivalByHand(next) || "arrival_time" in partial) return "";
+  // Set by hand: would the edit have moved it on automatic?
+  const auto = (ed: EventData) => {
+    const m = eventSchedule({ ...ed, arrival_time: null }).arrivalMin;
+    return m === null ? null : formatClock(m);
+  };
+  return auto(current) !== auto(next) ? "Arrive by was set by hand and did not move." : "";
+}
+
+type FullSession = NonNullable<Awaited<ReturnType<typeof getSession>>>;
+const sessionNames = (session: FullSession) => session as FullSession & { name?: string | null; email?: string | null; phone?: string | null };
+
+/** The edit cleaned against the event as it stands. */
+function cleanEdit(session: FullSession, raw: unknown) {
+  return cleanAdminEdit(raw, session.event_data!.package, session.pricing_model, session.event_data as Record<string, unknown>, sessionNames(session));
 }
 
 export type PreviewResult = { ok: true; preview: AdminPreview } | { ok: false; error: string; status: number };
@@ -66,14 +95,15 @@ export type PreviewResult = { ok: true; preview: AdminPreview } | { ok: false; e
 export async function previewAdminEdit(sessionId: string, rawChanges: unknown): Promise<PreviewResult> {
   const session = await getSession(sessionId);
   if (!session || session.status !== "submitted" || !session.event_data) return { ok: false, error: "We could not find that event.", status: 404 };
-  const clean = cleanAdminEdit(rawChanges, session.event_data.package, session.pricing_model);
+  const clean = cleanEdit(session, rawChanges);
   if (!clean.ok) return { ok: false, error: clean.error, status: 400 };
   const noWedding = bartenderOnlyWedding(clean.partial, session);
   if (noWedding) return { ok: false, error: noWedding, status: 400 };
-  const quote = await quoteEventUpdate(sessionId, clean.partial, undefined, { ignoreCutoff: true });
+  const quote = await quoteEventUpdate(sessionId, clean.partial, undefined, { ignoreCutoff: true, adminFields: true });
   const p = quote?.price ?? null;
   const current = withHoursBooked(session.event_data, session);
-  const list = listWouldChange(current, applyChanges(current, quote?.changes ?? []));
+  const next = applyChanges(current, quote?.changes ?? []);
+  const list = listWouldChange(current, next);
   const bp = session.booked_price ?? null;
   const serviceFee = isServiceFeeEvent(bp, session);
   const recorded = await recordedPayments(sessionId);
@@ -81,7 +111,7 @@ export async function previewAdminEdit(sessionId: string, rawChanges: unknown): 
   return {
     ok: true,
     preview: {
-      priced: !!quote?.changes.some((c) => isPricedField(c.field)),
+      priced: !!quote?.changes.some((c) => isPricedChange(c)),
       // The booked total even when nothing priced changes, so a date change can show it on its confirm.
       bookedTotal: p?.booked_total ?? (typeof session.booked_price?.total === "number" ? session.booked_price.total : null),
       engineAmount: p?.amount ?? null,
@@ -95,6 +125,7 @@ export async function previewAdminEdit(sessionId: string, rawChanges: unknown): 
       paidCents: recorded?.any ? recorded.cents : null,
       balanceNow: knownBalance(bookedTotal, recorded),
       balanceAfter: p?.new_total != null ? knownBalance(p.new_total, recorded) : null,
+      arrivalNote: arrivalNote(current, next, quote?.changes ?? [], clean.partial),
     },
   };
 }
@@ -112,7 +143,7 @@ export async function saveAdminEdit(opts: {
 }): Promise<SaveEditResult> {
   const session = await getSession(opts.sessionId);
   if (!session || session.status !== "submitted" || !session.event_data) return { ok: false, error: "We could not find that event.", status: 404 };
-  const clean = cleanAdminEdit(opts.changes, session.event_data.package, session.pricing_model);
+  const clean = cleanEdit(session, opts.changes);
   if (!clean.ok) return { ok: false, error: clean.error, status: 400 };
   const noWedding = bartenderOnlyWedding(clean.partial, session);
   if (noWedding) return { ok: false, error: noWedding, status: 400 };
@@ -131,7 +162,7 @@ export async function saveAdminEdit(opts: {
   // "Leave the price pending" is only for a change the engine cannot price:
   // then it saves like a client change would, and the event is price pending.
   if (choice.mode === "pending") {
-    const quote = await quoteEventUpdate(opts.sessionId, clean.partial, undefined, { ignoreCutoff: true });
+    const quote = await quoteEventUpdate(opts.sessionId, clean.partial, undefined, { ignoreCutoff: true, adminFields: true });
     if (!unpriced(quote?.price)) return { ok: false, error: "The pricing engine can price this change. Keep the total, apply the engine's difference, or enter one by hand.", status: 400 };
   }
 
@@ -144,6 +175,7 @@ export async function saveAdminEdit(opts: {
       customTotal: choice.mode === "manual",
       editor,
       expectedVersion,
+      adminFields: true,
     });
   } catch (err) {
     if (err instanceof VersionConflictError) return { ok: false, error: err.message, status: 409 };
@@ -151,6 +183,16 @@ export async function saveAdminEdit(opts: {
   }
   if (!result) return { ok: false, error: "We could not find that event.", status: 404 };
   if (result.rows.length === 0) return { ok: false, error: "Nothing changed.", status: 400 };
+
+  // The client's name, email or phone (the Client card): a note on the GHL
+  // contact under the email it had, and no update webhook, so no GHL workflow
+  // runs and nothing reaches the client. Staff never see these fields.
+  const contactOnly = result.rows.every((r) => (r.changes ?? []).every((c) => CLIENT_CONTACT_FIELDS.has(c.field)));
+  if (contactOnly) {
+    const before = sessionNames(session);
+    await deliverClientDetailsEdit(session, result.rows, String(session.event_data.email ?? before.email ?? ""), editor.name);
+    return { ok: true, version: result.version, changed: result.rows.reduce((n, r) => n + r.changes.length, 0), pricePending: false, held: false };
+  }
 
   // GHL note and update webhook (updated_by "admin"). Staff are not texted:
   // the change is held as "changes not sent to the team" until someone presses

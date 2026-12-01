@@ -95,6 +95,37 @@ export function isPricedField(field: string): boolean {
   return (PRICED_FIELDS as readonly string[]).includes(field);
 }
 
+/**
+ * Fields only an admin or manager edit may change (the Details cards), never
+ * the client or the concierge: they are not in UPDATABLE_FIELDS, so the bot's
+ * tools never offer them. planUpdate takes them only with adminFields.
+ * arrival_time is Arrive by set by hand (lib/team/time.ts eventSchedule); null
+ * puts it back on automatic.
+ */
+export const ADMIN_ONLY_FIELDS = ["event_type", "client_name", "email", "client_phone", "arrival_time"] as const;
+
+/** The client's own contact details: never staff visible, never sent to the GHL update webhook from an admin edit. */
+export const CLIENT_CONTACT_FIELDS = new Set<string>(["client_name", "email", "client_phone"]);
+
+/**
+ * A note on an update row, never stored in event_data: Arrive by as staff see
+ * it moved (from 4:00 PM to 3:00 PM) because of what the edit changed.
+ */
+export const ARRIVE_BY_NOTE = "arrive_by";
+
+/** The price engine's wedding test (lib/price-change.ts basisFromEvent): the event type contains "wedding". */
+export const engineWeddingType = (eventType: unknown): boolean => String(eventType ?? "").toLowerCase().includes("wedding");
+
+/**
+ * A change the engine prices: the PRICED_FIELDS, and an event type change that
+ * makes it a wedding or stops it being one (the wedding setup hours, and the
+ * Full Bar wedding barback). Any other event type change prices as nothing.
+ */
+export function isPricedChange(c: FieldChange): boolean {
+  if (isPricedField(c.field)) return true;
+  return c.field === "event_type" && engineWeddingType(c.old) !== engineWeddingType(c.new);
+}
+
 /** Fields that make up the drink menu. Inside the six day cutoff a change to them waits for an admin. */
 export const DRINK_FIELDS = ["signature_drinks", "dive_menu_requested", "dive_menu_card", "dive_set_menu"] as const;
 
@@ -143,6 +174,12 @@ const FIELD_LABELS: Record<string, string> = {
   package: "Package",
   bartenders: "Bartenders",
   payment_preference: "Payment preference",
+  event_type: "Event type",
+  client_name: "Client name",
+  email: "Client email",
+  client_phone: "Client phone",
+  arrival_time: "Arrive by set by hand",
+  arrive_by: "Arrive by",
 };
 
 // ---------- equality ----------
@@ -461,7 +498,7 @@ function setPath(target: EventData, field: string, value: unknown) {
 export function applyChanges(base: EventData, changes: FieldChange[]): EventData {
   const next = clone(base) ?? {};
   for (const c of changes) {
-    if (c.field === "manager_request") continue;
+    if (c.field === "manager_request" || c.field === ARRIVE_BY_NOTE) continue;
     setPath(next, c.field, c.new);
   }
   if (Array.isArray(next.signature_drinks)) {
@@ -596,12 +633,19 @@ export function planUpdate(
     // and before it (wasClassicsOnly). The caller works it out from the session.
     classicsOnly?: boolean;
     wasClassicsOnly?: boolean;
+    // An admin or manager edit: ADMIN_ONLY_FIELDS are taken too.
+    adminFields?: boolean;
   }
 ): UpdatePlan {
   const { deadlines } = options;
   const updates: EventData = {};
   for (const key of UPDATABLE_FIELDS) {
     if (key in partial && partial[key] !== undefined) updates[key] = partial[key];
+  }
+  if (options.adminFields) {
+    for (const key of ADMIN_ONLY_FIELDS) {
+      if (key in partial && partial[key] !== undefined) updates[key] = partial[key];
+    }
   }
 
   const requests: FieldChange[] = [];

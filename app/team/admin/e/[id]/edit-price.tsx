@@ -21,6 +21,7 @@ export interface Preview {
   paidCents?: number | null; // payments recorded, null when none
   balanceNow?: number | null;
   balanceAfter?: number | null;
+  arrivalNote?: string; // Arrive by moving, or set by hand and staying put
 }
 
 export type Mode = "" | PriceMode;

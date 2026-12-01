@@ -136,8 +136,12 @@ export function WhatChanged({ v }: { v: StaffEventView }) {
   );
 }
 
-/** Signature drinks (or the Dive Bar set menu) and the classics. Read only on both views. */
-export function DrinkSections({ v }: { v: StaffEventView }) {
+/**
+ * Signature drinks (or the Dive Bar set menu) and the classics. Read only on
+ * both views; editHref (the manager view) adds an Edit that opens the Shopping
+ * list tab, where each recipe is edited for this event.
+ */
+export function DrinkSections({ v, editHref }: { v: StaffEventView; editHref?: string }) {
   if (v.planning) {
     return (
       <section className={card}>
@@ -150,7 +154,14 @@ export function DrinkSections({ v }: { v: StaffEventView }) {
     <>
       {v.drinks.length > 0 && (
         <section className={card}>
-          <h3 className="font-heading text-base font-bold text-[#2C2420] mb-2">{v.setMenu ? "Dive Bar set menu" : v.menuCard ? "Dive Bar menu card" : "Signature drinks"}</h3>
+          <div className="flex items-start justify-between gap-2 mb-2">
+            <h3 className="font-heading text-base font-bold text-[#2C2420]">{v.setMenu ? "Dive Bar set menu" : v.menuCard ? "Dive Bar menu card" : "Signature drinks"}</h3>
+            {editHref && (
+              <a href={editHref} className="shrink-0 inline-flex min-h-[44px] min-w-[44px] items-center justify-center rounded-lg px-2 text-sm font-medium text-[#9A7049] hover:bg-[#EDE6DF]" aria-label="Edit drink recipes on the Shopping list">
+                Edit
+              </a>
+            )}
+          </div>
           <ul className="space-y-3">
             {v.drinks.map((d, i) => (
               <li key={i} className="border-b border-[#DDD5CC] last:border-0 pb-3 last:pb-0">
