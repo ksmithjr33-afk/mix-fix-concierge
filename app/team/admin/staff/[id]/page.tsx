@@ -16,7 +16,8 @@ import { longDate } from "@/lib/team/time";
 import CertUpload from "../../../certifications/cert-upload";
 import CertReview from "./cert-review";
 import RateForm from "./rate-form";
-import { rateOnFile } from "@/lib/team/pay-db";
+import { newHireView, rateOnFile } from "@/lib/team/pay-db";
+import NewHireBox from "./new-hire-box";
 import { PAY_LABEL } from "@/lib/team/pay";
 import { viewProfile } from "@/lib/team/profile-db";
 import ProfileForm from "../../../me/profile/profile-form";
@@ -57,6 +58,7 @@ export default async function StaffDetailPage({ params }: { params: Promise<{ id
   const invite = (invites as Awaited<ReturnType<typeof inviteStatuses>>)[id];
   const needed = [...new Set(standings.map((s) => s.standing.certType))];
   const rate = await rateOnFile(id); // admins only: this page is behind requireAdmin
+  const newHire = await newHireView(me, id); // full admins only: null for managers
   const [profile, delivery] = await Promise.all([viewProfile(me, id), viewDelivery(me, id)]);
   return (
     <>
@@ -96,6 +98,7 @@ export default async function StaffDetailPage({ params }: { params: Promise<{ id
           <h2 className="font-heading text-base font-bold text-[#2C2420] mb-1">Hourly rate</h2>
           <p className="text-sm text-[#6B5D52] mb-2">Only admins and {person.name?.split(" ")[0] || "this person"} see it. Used for the {PAY_LABEL.toLowerCase()}.</p>
           <RateForm staffId={id} initial={rate ? (rate / 100).toFixed(2) : ""} />
+          {newHire && <NewHireBox staffId={id} view={newHire} />}
         </section>
 
         <section className={card} aria-label="Certifications">

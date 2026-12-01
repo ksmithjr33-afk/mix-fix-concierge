@@ -343,6 +343,9 @@ export async function approveRows(actor: StaffMember, assignmentIds: string[]): 
     }
     if (error) failures.push(refusal(error.message, "approve") || "Could not save.");
   }
+  // New hire turns itself off once they have worked the set number of approved Bartender events.
+  const { settleNewHires } = await import("@/lib/team/pay-db");
+  await settleNewHires(rows.filter((r) => approve.includes(r.assignmentId)).map((r) => r.staffId));
   const own = skipped.filter((s) => s.reason === OWN_APPROVE_MESSAGE).length;
   const incomplete = skipped.length - own;
   const done = approve.length - failures.length;

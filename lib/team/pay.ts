@@ -50,17 +50,19 @@ export type PackageRates = Record<PayPackage, number> & { serviceFee?: ServiceFe
 // ----- Service fee events -----
 //
 // Bartenders: a rate by tier (Top $45, Core $40, Developing $35), using their
-// tier on the day of the event. A new hire (fewer approved bartender events
-// than the new hire count, on either model) gets the new hire rate ($30)
-// whatever their tier; a count of 0 turns that off. Someone past it who is not
-// placed in a tier gets the Core rate. Never less than the rate stored when they
+// tier on the day of the event. Nobody is a new hire unless an admin ticks
+// "New hire" on their staff profile (staff.new_hire, off for everyone by
+// default): while it is on they get the new hire rate ($30) whatever their
+// tier, and it turns itself off after the new hire event count of approved
+// events worked as Bartender (lib/team/pay-db.ts settleNewHires); a count of 0
+// makes the box do nothing. Someone not placed in a tier gets the Core rate. Never less than the rate stored when they
 // accepted the event (or, after an admin changed their role, the new role's
 // rate at the time of the change), and once hours are approved the rate stored
 // on the approval is the rate, so later changes never rewrite past pay.
 // Barbacks, servers and event helpers: one support rate, $25. The role is the
 // one on the assignment (lib/team/event-roles.ts), so a bartender working an
 // event as a barback gets the support rate on it, and only events worked as
-// Bartender count toward the new hire count. A person's own rate counts only
+// Bartender count toward turning the New hire box off. A person's own rate counts only
 // when it is higher. No gratuity share. Gratuity model events keep every rule
 // above exactly as it was.
 //
@@ -73,7 +75,7 @@ export interface ServiceFeeRates {
   core: number;
   developing: number;
   newHire: number;
-  newHireEvents: number; // a count of approved events, not cents; 0 turns the new hire rate off
+  newHireEvents: number; // approved Bartender events a ticked new hire is paid the new hire rate for, not cents; 0: the box does nothing
   support: number;
 }
 export const SERVICE_FEE_BARTENDER_CENTS = 45_00; // the Top rate
@@ -115,13 +117,13 @@ export const NOT_PLACED_WARNING = "Not placed in a tier. Paid at the Core rate u
 /** One bartender on one service fee event: what decides their rate. */
 export interface PayStanding {
   tier: PayTier | null; // their tier on the day of the event; null: not placed yet
-  approvedEvents: number; // events with approved hours before this one, on either model
+  newHire: boolean; // the New hire box on their staff profile is on (admins tick it; off by default)
   acceptedCents?: number | null; // the rate stored when they accepted this event: never paid less
   stored?: { cents: number; reason: PayReason | null } | null; // stored when this event's hours were approved: that is the rate
 }
 
-/** A new hire under the settings: fewer approved events than the count. */
-export const isNewHire = (sf: ServiceFeeRates, approvedEvents: number): boolean => sf.newHireEvents > 0 && approvedEvents < sf.newHireEvents;
+/** Paid the new hire rate: an admin ticked New hire on their profile, and the new hire event count is above 0. */
+export const isNewHire = (sf: ServiceFeeRates, newHireBox: boolean): boolean => sf.newHireEvents > 0 && newHireBox === true;
 
 /**
  * The service fee rate before a personal rate: support, new hire, tier (Core
@@ -132,7 +134,7 @@ export function serviceFeeBase(sf: ServiceFeeRates, role: string | null | undefi
   if (isSupportRole(role)) return { cents: sf.support, reason: "support" };
   let base: { cents: number; reason: PayReason };
   if (!standing) base = { cents: sf.top, reason: "top" };
-  else if (isNewHire(sf, standing.approvedEvents)) base = { cents: sf.newHire, reason: "new_hire" };
+  else if (isNewHire(sf, standing.newHire)) base = { cents: sf.newHire, reason: "new_hire" };
   else if (!standing.tier) base = { cents: sf.core, reason: "not_placed" };
   else base = { cents: sf[standing.tier], reason: standing.tier };
   const floor = standing?.acceptedCents ?? null;

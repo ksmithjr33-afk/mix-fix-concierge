@@ -19,27 +19,28 @@ const biz = await import("../lib/team/business.ts");
 const D = pay.SERVICE_FEE_RATE_DEFAULTS;
 const rates = { ...pay.PACKAGE_RATE_DEFAULTS, serviceFee: D };
 const sf = (role: string, standing?: Parameters<typeof pay.serviceFeeBase>[2], own: number | null = null) => pay.lineRate(own, "Full Bar", rates, { model: "service_fee", role, standing });
-const st = (tier: "top" | "core" | "developing" | null, approvedEvents = 5, extra: Record<string, unknown> = {}) => ({ tier, approvedEvents, ...extra });
+const st = (tier: "top" | "core" | "developing" | null, newHire = false, extra: Record<string, unknown> = {}) => ({ tier, newHire, ...extra });
 
 // ----- The rule -----
 check("Defaults: Top $45, Core $40, Developing $35, new hire $30 for 1 event, support $25", D.top === 4500 && D.core === 4000 && D.developing === 3500 && D.newHire === 3000 && D.newHireEvents === 1 && D.support === 2500);
 check("Top tier: $45", sf("bartender", st("top")).cents === 4500 && sf("bartender", st("top")).reason === "top");
 check("Core tier: $40", sf("bartender", st("core")).cents === 4000 && sf("bartender", st("core")).reason === "core");
 check("Developing tier: $35", sf("bartender", st("developing")).cents === 3500 && sf("bartender", st("developing")).reason === "developing");
-check("Not placed, past the new hire count: the Core rate", sf("bartender", st(null, 1)).cents === 4000 && sf("bartender", st(null, 1)).reason === "not_placed");
-check("New hire (0 approved events): $30 whatever the tier", ["top", "core", "developing", null].every((t) => sf("bartender", st(t as never, 0)).cents === 3000 && sf("bartender", st(t as never, 0)).reason === "new_hire"));
-check("One approved event: past the new hire count (default 1)", sf("bartender", st("top", 1)).cents === 4500);
+check("Not placed, no New hire box: the Core rate", sf("bartender", st(null)).cents === 4000 && sf("bartender", st(null)).reason === "not_placed");
+check("Nobody is a new hire by default: no box, the tier rate, however few events", ["top", "core", "developing"].every((t) => sf("bartender", st(t as never)).reason === t));
+check("New hire box on: $30 whatever the tier", ["top", "core", "developing", null].every((t) => sf("bartender", st(t as never, true)).cents === 3000 && sf("bartender", st(t as never, true)).reason === "new_hire"));
 const n3 = { ...rates, serviceFee: { ...D, newHireEvents: 3 } };
-check("New hire count 3: still a new hire with 2 approved events", pay.lineRate(null, "Full Bar", n3, { model: "service_fee", role: "bartender", standing: st("top", 2) }).cents === 3000);
+check("New hire event count 3: the box still pays the new hire rate", pay.lineRate(null, "Full Bar", n3, { model: "service_fee", role: "bartender", standing: st("top", true) }).cents === 3000);
 const off = { ...rates, serviceFee: { ...D, newHireEvents: 0 } };
-check("New hire count 0 turns it off", pay.lineRate(null, "Full Bar", off, { model: "service_fee", role: "bartender", standing: st("top", 0) }).cents === 4500);
-check("Bar backs, servers and event helpers: the $25 support rate, never a tier or new hire rate", ["bar_back", "server", "event_helper"].every((r) => sf(r, st("top", 0)).cents === 2500 && sf(r, st("top", 0)).reason === "support"));
+check("New hire event count 0: the box does nothing", pay.lineRate(null, "Full Bar", off, { model: "service_fee", role: "bartender", standing: st("top", true) }).cents === 4500);
+check("Bar backs, servers and event helpers: the $25 support rate, never a tier or new hire rate", ["bar_back", "server", "event_helper"].every((r) => sf(r, st("top", true)).cents === 2500 && sf(r, st("top", true)).reason === "support"));
 check("A personal rate only when higher: $50 wins over Top", sf("bartender", st("top"), 5000).cents === 5000 && sf("bartender", st("top"), 5000).reason === "own");
 check("A personal rate lower than the tier rate is not used", sf("bartender", st("core"), 3800).cents === 4000);
-check("A new hire with a higher personal rate gets the personal rate", sf("bartender", st("core", 0), 3600).cents === 3600 && sf("bartender", st("core", 0), 3600).reason === "own");
-check("Never less than the rate when accepted: dropped to Developing, accepted at $45", sf("bartender", st("developing", 5, { acceptedCents: 4500 })).cents === 4500 && sf("bartender", st("developing", 5, { acceptedCents: 4500 })).reason === "accepted");
-check("A raise still applies: accepted at $35, now Top", sf("bartender", st("top", 5, { acceptedCents: 3500 })).cents === 4500 && sf("bartender", st("top", 5, { acceptedCents: 3500 })).reason === "top");
-check("Approved hours: the stored rate is the rate, whatever the tier is now", sf("bartender", st("top", 5, { stored: { cents: 4000, reason: "core" } })).cents === 4000 && sf("bartender", st("top", 5, { stored: { cents: 4000, reason: "core" } })).stored === true);
+check("A new hire with a higher personal rate gets the personal rate", sf("bartender", st("core", true), 3600).cents === 3600 && sf("bartender", st("core", true), 3600).reason === "own");
+check("A new hire is never paid below the rate they accepted at", sf("bartender", st("core", true, { acceptedCents: 4000 })).cents === 4000);
+check("Never less than the rate when accepted: dropped to Developing, accepted at $45", sf("bartender", st("developing", false, { acceptedCents: 4500 })).cents === 4500 && sf("bartender", st("developing", false, { acceptedCents: 4500 })).reason === "accepted");
+check("A raise still applies: accepted at $35, now Top", sf("bartender", st("top", false, { acceptedCents: 3500 })).cents === 4500 && sf("bartender", st("top", false, { acceptedCents: 3500 })).reason === "top");
+check("Approved hours: the stored rate is the rate, whatever the tier is now", sf("bartender", st("top", false, { stored: { cents: 4000, reason: "core" } })).cents === 4000 && sf("bartender", st("top", false, { stored: { cents: 4000, reason: "core" } })).stored === true);
 check("No standing (Business, before anyone accepts): the Top rate", sf("bartender").cents === 4500);
 check("Gratuity events are unchanged: package rates, own rate always wins, standing ignored", pay.lineRate(null, "Full Bar", rates, { model: "gratuity", role: "bartender", standing: st("developing", 0) }).cents === 3000 && pay.lineRate(2000, "Full Bar", rates, { model: "gratuity", role: "bartender", standing: st("top") }).cents === 2000 && pay.lineRate(null, "Tailored Bar", rates, { model: "gratuity", role: "bartender", standing: st("top") }).cents === 2500 && pay.lineRate(null, "Full Bar", rates, { model: "gratuity", role: "bartender", standing: st("top") }).reason === undefined);
 
@@ -91,7 +92,8 @@ function reset() {
     event("gr", addDays(today, 5), ADDR, {}, { ...geo, booked_price: { total: 1800, gratuity: 300, bartenders: 2 } }),
     event("old", addDays(today, -20), ADDR, {}, { ...geo, booked_price: { total: 1800, gratuity: 300, bartenders: 2 } }),
   ];
-  db.staff = [admin, ...people.map((p) => ({ ...p, phone: "+12145550199", active: true }))].map((s) => ({ ...s, markets: ["dallas"] }));
+  // Nia has the New hire box on; nobody else does (the default).
+  db.staff = [admin, ...people.map((p) => ({ ...p, phone: "+12145550199", active: true, new_hire: p.id === "n1", new_hire_since: p.id === "n1" ? past(10) : null }))].map((s) => ({ ...s, markets: ["dallas"] }));
   db.staff_pay_rates = [];
   db.staff_profiles = [];
   db.team_settings = [];
@@ -101,7 +103,7 @@ function reset() {
     ...people.map((p) => ({ id: `gr-${p.id}`, session_id: "gr", staff_id: p.id, status: "accepted" })),
     { id: "sf2-t1", session_id: "sf2", staff_id: "t1", status: "offered" },
     { id: "past-t1", session_id: "sfpast", staff_id: "t1", status: "accepted" },
-    // Approved hours on an older gratuity event: everyone but Nia is past the new hire count.
+    // Approved hours on an older gratuity event for everyone but Nia (no longer what decides new hire).
     ...people.filter((p) => p.id !== "n1").map((p) => ({ id: `old-${p.id}`, session_id: "old", staff_id: p.id, status: "accepted" })),
   ];
   db.time_approvals = people.filter((p) => p.id !== "n1").map((p) => ({ assignment_id: `old-${p.id}`, staff_id: p.id, approved_by: "a1", approved_at: past(19) }));
@@ -184,9 +186,9 @@ check("Payroll: Rate from shows the reason on service fee lines, the old text on
 const sr = await import("../lib/team/scorecard-ranks-db.ts");
 db.staff_rank.find((r) => r.staff_id === "u1")!.placed = false;
 db.staff_rank.push({ staff_id: "nn", tier: "developing", position: 10, placed: false });
-db.staff.push({ id: "nn", name: "Newer Unplaced", role: "bartender", phone: "+12145550188", active: true, markets: ["dallas"] });
+db.staff.push({ id: "nn", name: "Newer Unplaced", role: "bartender", phone: "+12145550188", active: true, markets: ["dallas"], new_hire: true });
 const warned = await sr.unplacedAtCore(admin as never);
-check("Scorecard warning: not placed and past the new hire count, never a new hire", warned.map((w) => w.staffId).join() === "u1", JSON.stringify(warned));
+check("Scorecard warning: not placed and the New hire box off; never someone ticked New hire", warned.map((w) => w.staffId).join() === "u1", JSON.stringify(warned));
 check("Scorecard and offer order show the warning", src("app/team/admin/scorecard/page.tsx").includes("NOT_PLACED_WARNING") && src("app/team/admin/scorecard/offers/offer-board.tsx").includes("p.payWarning"));
 check("A bartender gets no warning list", (await sr.unplacedAtCore({ id: "t1", name: "Taylor Top", role: "bartender" } as never)).length === 0);
 
@@ -214,5 +216,49 @@ const leaks = staffSide.filter((f) => /payReasonText|PAY_REASON_LABEL|NOT_PLACED
 check("No staff page or staff API route reads a tier, a rank, a reason, or the new hire rate", leaks.length === 0, leaks.join(", "));
 check("Staff estimates go through forStaff", (src("lib/team/pay-db.ts").match(/return forStaff\(staffEstimate\(/g) ?? []).length === 1);
 check("The staff estimate card and My pay show the rate with rateSourceText only", src("app/team/pay-estimate-card.tsx").includes("rateSourceText({ source: e.rateSource") && src("app/team/pay/page.tsx").includes("rateSourceText({ source: r.rateSource"));
+
+// ----- The New hire box: off by default, admins only, turns itself off -----
+reset();
+const mgr = { id: "m1", name: "Alex Manager", role: "manager", active: true };
+const migration = src("supabase/migrations/20270111_new_hire.sql");
+check("The migration adds the box off for everyone, current staff included", /add column if not exists new_hire boolean not null default false/.test(migration) && /new_hire_since timestamptz/.test(migration));
+db.staff.find((x) => x.id === "n1")!.new_hire = false;
+check("Nobody is a new hire by default: nobody is paid the new hire rate", Object.values(byId(await payDb.crewEstimates(admin as never, s("sf")))).every((e) => e.reason !== "new_hire"));
+check("Managers never get the box; full admins do", (await payDb.newHireView(mgr as never, "n1")) === null && (await payDb.newHireView(admin as never, "n1"))?.on === false);
+const mgrSet = await payDb.setNewHire(mgr as never, "n1", true);
+check("A manager cannot tick it", !mgrSet.ok && mgrSet.status === 403 && db.staff.find((x) => x.id === "n1")!.new_hire === false);
+const ticked = await payDb.setNewHire(admin as never, "n1", true, new Date(past(10)));
+check("An admin ticks New hire", ticked.ok && db.staff.find((x) => x.id === "n1")!.new_hire === true && db.staff.find((x) => x.id === "n1")!.new_hire_since === new Date(past(10)).toISOString());
+check("The box applies the new hire rate on service fee events", byId(await payDb.crewEstimates(admin as never, s("sf"))).n1.rateCents === 3000);
+check("...and nothing changes on gratuity events", byId(await payDb.crewEstimates(admin as never, s("gr"))).n1.rateCents === 3000 && byId(await payDb.crewEstimates(admin as never, s("gr"))).n1.reason === undefined);
+// The approval that reaches the count is stored at the new hire rate, then the box turns itself off.
+const nhStore = await payDb.rateToStore("sf-n1");
+check("The approval of their first event stores the new hire rate", nhStore?.rate_cents === 3000 && nhStore?.rate_reason === "new_hire");
+db.time_approvals.push({ assignment_id: "sf-n1", staff_id: "n1", approved_by: "a1", approved_at: past(1), ...nhStore });
+check("Approvals before the box was ticked never count: Taylor ticked after their old approval stays on", (await payDb.setNewHire(admin as never, "t1", true, new Date(past(10)))).ok && !(await payDb.settleNewHires(["t1"])).includes("t1") && db.staff.find((x) => x.id === "t1")!.new_hire === true);
+await payDb.setNewHire(admin as never, "t1", false);
+const settled = await payDb.settleNewHires(["n1", "t1"]);
+check("After the set number of approved Bartender events (1), the box turns itself off", settled.join() === "n1" && db.staff.find((x) => x.id === "n1")!.new_hire === false);
+db.event_assignments.push({ id: "sf2-n1", session_id: "sf2", staff_id: "n1", status: "accepted" });
+check("Then they move to their tier rate (Top, $45)", byId(await payDb.crewEstimates(admin as never, s("sf2"))).n1.rateCents === 4500);
+check("...while the approved event keeps the rate it was approved at", byId(await payDb.crewEstimates(admin as never, s("sf"))).n1.rateCents === 3000 && byId(await payDb.crewEstimates(admin as never, s("sf"))).n1.rateStored === true);
+check("Approving hours turns it off: the timesheet approval runs the check", src("lib/team/timesheet-db.ts").includes("await settleNewHires(rows.filter((r) => approve.includes(r.assignmentId)).map((r) => r.staffId));"));
+check("An admin can untick it at any time", (await payDb.setNewHire(admin as never, "u1", true)).ok && (await payDb.setNewHire(admin as never, "u1", false)).ok && db.staff.find((x) => x.id === "u1")!.new_hire === false);
+// Count 2: one approved event is not enough.
+reset();
+db.team_settings.push({ key: "business_service_fee_rates", value: { ...D, newHireEvents: 2 } });
+db.time_approvals.push({ assignment_id: "sf-n1", staff_id: "n1", approved_by: "a1", approved_at: past(1), rate_cents: 3000, rate_reason: "new_hire" });
+check("Count 2: still on after one approved event", (await payDb.settleNewHires(["n1"])).length === 0 && db.staff.find((x) => x.id === "n1")!.new_hire === true && (await payDb.newHireView(admin as never, "n1"))?.done === 1);
+// Count 0: the box does nothing, and says so.
+reset();
+db.team_settings.push({ key: "business_service_fee_rates", value: { ...D, newHireEvents: 0 } });
+check("Count 0: the box does nothing (tier rate) and is never turned off", byId(await payDb.crewEstimates(admin as never, s("sf"))).n1.rateCents === 4500 && (await payDb.settleNewHires(["n1"])).length === 0 && db.staff.find((x) => x.id === "n1")!.new_hire === true);
+const boxSrc = src("app/team/admin/staff/[id]/new-hire-box.tsx");
+check("Count 0: the box shows a note saying it does nothing", (await payDb.newHireView(admin as never, "n1"))?.events === 0 && boxSrc.includes("The new hire event count in Business settings is 0, so this box does nothing."));
+const profileSrc = src("app/team/admin/staff/[id]/page.tsx");
+check('The staff profile shows the "New hire" box only when newHireView allows it (full admins)', profileSrc.includes("const newHire = await newHireView(me, id);") && profileSrc.includes("{newHire && <NewHireBox") && boxSrc.includes("New hire"));
+check("The route is full admins only", src("app/api/team/admin/new-hire/route.ts").includes("!isFullAdmin(staff.role)"));
+const BOX_TEXT = ["New hire", "Run the new hire migration", "The new hire event count in Business settings is 0, so this box does nothing.", "Paid the new hire rate on service fee events. Turns itself off after", "approved ${events === 1 ? \"event\" : \"events\"} worked as Bartender", "then their tier rate applies.", "Off: paid their tier rate. Tick it to pay the new hire rate for their first", "Admins only. Staff and managers never see this."];
+check("No hyphens in the box's screen text", BOX_TEXT.every((t) => boxSrc.includes(t.replace(/\\"/g, '"')) && !/\w-\w/.test(t)));
 
 done("tier pay");

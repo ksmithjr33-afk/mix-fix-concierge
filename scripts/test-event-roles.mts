@@ -109,10 +109,10 @@ check("A lower personal rate is not used", (await crewOf("sf")).t2.estimate.rate
 db.staff_pay_rates = [];
 
 // New hire count: only events worked as Bartender.
-check("New hire count only counts Bartender events: a barback event leaves them a new hire", (await payDb.approvedEventCounts(["t1", "t2"])).get("t2") === 0 && (await payDb.approvedEventCounts(["t1", "t2"])).get("t1") === 1);
+check("Approved events counted are Bartender events only: a barback event does not count", (await payDb.approvedEventCounts(["t1", "t2"])).get("t2") === 0 && (await payDb.approvedEventCounts(["t1", "t2"])).get("t1") === 1);
 asgRow("sf-t2").role = "bartender";
 crew = await crewOf("sf");
-check("Working as Bartender with no Bartender events yet: the new hire rate ($30), whatever the tier", crew.t2.estimate.rateCents === 3000 && crew.t2.estimate.reason === "new_hire");
+check("Working as Bartender with no Bartender events yet is not a new hire (no box): their tier rate", crew.t2.estimate.rateCents !== 3000 && crew.t2.estimate.reason !== "new_hire", JSON.stringify(crew.t2.estimate));
 asgRow("sf-t2").role = "bar_back";
 
 // Assigning with a role.

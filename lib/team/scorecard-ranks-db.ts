@@ -13,7 +13,7 @@ import { marketLabel, MARKETS, staffMarketsOf, type Market } from "@/lib/team/ma
 import { isFullAdmin } from "@/lib/team/roles";
 import { includedInOffers, WEEKDAY_NAMES, cleanWeekdays, type Group, type Mode, type Ranked, type Reviewed } from "@/lib/team/offers";
 import { offerSettings } from "@/lib/team/offers-db";
-import { approvedEventCounts } from "@/lib/team/pay-db";
+import { newHireIds } from "@/lib/team/pay-db";
 import { packageRates } from "@/lib/team/business-settings-db";
 import { isNewHire, isSupportRole, NOT_PLACED_WARNING, SERVICE_FEE_RATE_DEFAULTS } from "@/lib/team/pay";
 import {
@@ -168,14 +168,14 @@ const shortWhen = (iso: string | null | undefined) =>
 
 /**
  * Of these people who are not placed in a tier, the ones a service fee event
- * pays at the Core rate: bartenders (not support roles) past the new hire count.
+ * pays at the Core rate: bartenders (not support roles) without the New hire box on.
  */
 async function paidAtCoreUnplaced(people: { id: string; role?: string | null }[]): Promise<Set<string>> {
   const bartenders = people.filter((p) => !isSupportRole(p.role));
   if (bartenders.length === 0) return new Set();
-  const [counts, rates] = await Promise.all([approvedEventCounts(bartenders.map((p) => p.id)), packageRates()]);
+  const [ticked, rates] = await Promise.all([newHireIds(bartenders.map((p) => p.id)), packageRates()]);
   const sf = rates.serviceFee ?? SERVICE_FEE_RATE_DEFAULTS;
-  return new Set(bartenders.filter((p) => !isNewHire(sf, counts.get(p.id) ?? 0)).map((p) => p.id));
+  return new Set(bartenders.filter((p) => !isNewHire(sf, ticked.has(p.id))).map((p) => p.id));
 }
 
 /** For the Scorecard: everyone included in offers, not placed in a tier, and paid at the Core rate. Never the viewer. Admins and managers only. */

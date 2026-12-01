@@ -24,6 +24,7 @@ import {
   validateMileageOverride,
   validateRate,
   MILES_SOURCE_LABEL,
+  SERVICE_FEE_RATE_DEFAULTS,
   type LineRate,
   type MilesInput,
   type PackageRates,
@@ -33,7 +34,7 @@ import {
   type PayRow,
   type StaffEstimate,
 } from "@/lib/team/pay";
-import { isAdminRole } from "@/lib/team/roles";
+import { isAdminRole, isFullAdmin } from "@/lib/team/roles";
 import { sessionMarket } from "@/lib/team/markets";
 import { homeMiles } from "@/lib/team/profile-db";
 import { drivingMiles } from "@/lib/team/routes";
@@ -69,7 +70,7 @@ export function rateForEvent(ownCents: number | null | undefined, session: Sessi
   return lineRate(ownCents, eventPackageName(eventData(session), session), rates, { model: session.pricing_model, role: role ?? "bartender", standing });
 }
 
-// ----- Standing on service fee events (tier, new hire, accepted and approved rates) -----
+// ----- Standing on service fee events (tier, the New hire box, accepted and approved rates) -----
 //
 // Read only for service fee events: gratuity events never touch any of this.
 // Server only. What comes back is used to figure a rate; the tier and the
@@ -94,15 +95,15 @@ export function tierOnDay(day: string | null, now: RankNow | undefined, changes:
 
 /**
  * Each person's approved events worked as Bartender (session ids with their
- * days), on either model. Events worked in another role (Barback, Event
- * helper, Server) never count toward the new hire count.
+ * days and when they were approved), on either model. Events worked in another
+ * role (Barback, Event helper, Server) never count toward turning New hire off.
  */
-async function approvedEventDays(staffIds: string[]): Promise<Map<string, { sessionId: string; day: string | null }[]>> {
-  const out = new Map<string, { sessionId: string; day: string | null }[]>();
+async function approvedEventDays(staffIds: string[]): Promise<Map<string, { sessionId: string; day: string | null; approvedAt: string | null }[]>> {
+  const out = new Map<string, { sessionId: string; day: string | null; approvedAt: string | null }[]>();
   const ids = [...new Set(staffIds)];
   if (ids.length === 0) return out;
-  const { data: ap } = await supabase.from("time_approvals").select("assignment_id, staff_id").in("staff_id", ids);
-  const approvals = (ap as { assignment_id: string; staff_id: string }[]) ?? [];
+  const { data: ap } = await supabase.from("time_approvals").select("assignment_id, staff_id, approved_at").in("staff_id", ids);
+  const approvals = (ap as { assignment_id: string; staff_id: string; approved_at?: string | null }[]) ?? [];
   if (approvals.length === 0) return out;
   // "*": the role is read once 20270106_assignment_roles.sql has added it; before that the profile role stands in.
   const [{ data: asg }, profiles] = await Promise.all([supabase.from("event_assignments").select("*").in("id", approvals.map((a) => a.assignment_id)), rolesOf(ids)]);
@@ -113,16 +114,99 @@ async function approvedEventDays(staffIds: string[]): Promise<Map<string, { sess
     const sid = sessionOf.get(a.assignment_id);
     if (!sid) continue;
     const list = out.get(a.staff_id) ?? [];
-    if (!list.some((x) => x.sessionId === sid)) list.push({ sessionId: sid, day: sessions.has(sid) ? dayOf(sessions.get(sid)!) : null });
+    if (!list.some((x) => x.sessionId === sid)) list.push({ sessionId: sid, day: sessions.has(sid) ? dayOf(sessions.get(sid)!) : null, approvedAt: a.approved_at ?? null });
     out.set(a.staff_id, list);
   }
   return out;
 }
 
-/** How many events each person has approved hours on as Bartender, on either model. For the Scorecard warning. */
+/** How many events each person has approved hours on as Bartender, on either model. */
 export async function approvedEventCounts(staffIds: string[]): Promise<Map<string, number>> {
   const days = await approvedEventDays(staffIds);
   return new Map(staffIds.map((id) => [id, days.get(id)?.length ?? 0]));
+}
+
+// ----- The New hire box (staff.new_hire, 20270111_new_hire.sql) -----
+//
+// Nobody is a new hire unless an admin ticks it. Off for everyone by default.
+// Admins only: managers and staff never see it, and the reason it pays never
+// leaves an admin page.
+
+interface NewHireRow {
+  id: string;
+  new_hire?: boolean | null;
+  new_hire_since?: string | null;
+}
+
+/** Who has the New hire box on. Empty before the migration. */
+export async function newHireIds(staffIds: string[]): Promise<Set<string>> {
+  const ids = [...new Set(staffIds)];
+  if (ids.length === 0) return new Set();
+  const { data, error } = await supabase.from("staff").select("*").in("id", ids);
+  if (error) return new Set();
+  return new Set(((data as NewHireRow[]) ?? []).filter((r) => r.new_hire === true).map((r) => r.id));
+}
+
+export interface NewHireView {
+  on: boolean;
+  ready: boolean; // false before 20270111_new_hire.sql
+  events: number; // the new hire event count in Business settings; 0: the box does nothing
+  done: number; // approved Bartender events since it was ticked
+}
+
+/** The box for the admin staff profile. Full admins only; null for anyone else. */
+export async function newHireView(viewer: StaffMember, staffId: string): Promise<NewHireView | null> {
+  if (!isFullAdmin(viewer.role)) return null;
+  const [{ data }, rates] = await Promise.all([supabase.from("staff").select("*").eq("id", staffId).maybeSingle(), packageRates()]);
+  const row = (data as NewHireRow | null) ?? null;
+  const events = (rates.serviceFee ?? SERVICE_FEE_RATE_DEFAULTS).newHireEvents;
+  const ready = !!row && "new_hire" in row;
+  const on = row?.new_hire === true;
+  const done = on ? await approvedSince(staffId, row?.new_hire_since ?? null) : 0;
+  return { on, ready, events, done };
+}
+
+async function approvedSince(staffId: string, since: string | null): Promise<number> {
+  const list = (await approvedEventDays([staffId])).get(staffId) ?? [];
+  return list.filter((e) => !since || !e.approvedAt || e.approvedAt >= since).length;
+}
+
+/** Tick or untick New hire. Full admins only. Ticking starts the count of approved events from now. */
+export async function setNewHire(admin: StaffMember, staffId: string, on: unknown, now: Date = new Date()): Promise<{ ok: true } | { ok: false; error: string; status: number }> {
+  if (!isFullAdmin(admin.role)) return { ok: false, error: "Admins only.", status: 403 };
+  if (typeof on !== "boolean") return { ok: false, error: "Bad request", status: 400 };
+  const { data: person } = await supabase.from("staff").select("id").eq("id", staffId).maybeSingle();
+  if (!person) return { ok: false, error: "We could not find that person.", status: 404 };
+  const { error } = await supabase.from("staff").update({ new_hire: on, new_hire_since: on ? now.toISOString() : null }).eq("id", staffId);
+  if (error) return /new_hire/i.test(error.message) ? { ok: false, error: "Run the new hire migration (20270111_new_hire.sql) first.", status: 503 } : { ok: false, error: "Could not save. Try again.", status: 500 };
+  return { ok: true };
+}
+
+/**
+ * After hours are approved: anyone with New hire on who has now worked the new
+ * hire event count of approved Bartender events since it was ticked has it
+ * turned off, and moves to their tier rate from then on. The approval that
+ * reaches the count was already stored at the new hire rate. A count of 0
+ * leaves the box alone (it does nothing then). Never throws.
+ */
+export async function settleNewHires(staffIds: string[]): Promise<string[]> {
+  try {
+    const on = [...(await newHireIds(staffIds))];
+    if (on.length === 0) return [];
+    const events = ((await packageRates()).serviceFee ?? SERVICE_FEE_RATE_DEFAULTS).newHireEvents;
+    if (events <= 0) return [];
+    const { data } = await supabase.from("staff").select("*").in("id", on);
+    const off: string[] = [];
+    for (const r of (data as NewHireRow[]) ?? []) {
+      if ((await approvedSince(r.id, r.new_hire_since ?? null)) < events) continue;
+      const { error } = await supabase.from("staff").update({ new_hire: false, new_hire_since: null }).eq("id", r.id).eq("new_hire", true);
+      if (!error) off.push(r.id);
+    }
+    return off;
+  } catch (err) {
+    console.error("[pay] turning New hire off failed:", err instanceof Error ? err.message : String(err));
+    return [];
+  }
 }
 
 /**
@@ -140,9 +224,9 @@ export async function payStandings(
   if (sf.length === 0) return out;
   const staffIds = [...new Set(sf.map((k) => k.staffId))];
   const sessionIds = [...new Set(sf.map((k) => k.sessionId))];
-  const [tiers, approved, asgRes] = await Promise.all([
+  const [tiers, newHires, asgRes] = await Promise.all([
     tiersForPay(staffIds),
-    approvedEventDays(staffIds),
+    newHireIds(staffIds),
     supabase.from("event_assignments").select("*").in("session_id", sessionIds).in("staff_id", staffIds),
   ]);
   const ranks = new Map(tiers.now.map((r) => [r.staff_id, r]));
@@ -159,10 +243,9 @@ export async function payStandings(
     const day = dayOf(s);
     const asg = asgFor.get(standingKey(k.sessionId, k.staffId));
     const st = asg ? stored.get(asg.id) : undefined;
-    const before = (approved.get(k.staffId) ?? []).filter((e) => e.sessionId !== k.sessionId && (!day || !e.day || e.day < day)).length;
     out.set(standingKey(k.sessionId, k.staffId), {
       tier: tierOnDay(day, ranks.get(k.staffId), history.filter((h) => h.staff_id === k.staffId)),
-      approvedEvents: before,
+      newHire: newHires.has(k.staffId),
       acceptedCents: opts.accepted !== false && asg?.accepted_rate_cents && asg.accepted_rate_cents > 0 ? asg.accepted_rate_cents : null,
       stored: st?.rate_cents && st.rate_cents > 0 ? { cents: st.rate_cents, reason: isPayReason(st.rate_reason) ? st.rate_reason : null } : null,
     });
