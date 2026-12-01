@@ -6,7 +6,7 @@
 // Everyone starts with Home: the same place the logo goes (HOME_HREF), the
 // current page there. Staff keep Events too; on the home page Home is the
 // current one, on an event, shift, or handoff page Events is.
-// Admins and managers: Staffing, Staff, Clients, Partners, Time, Scorecard, News, Training, Me.
+// Admins and managers: Staffing, Orders, Staff, Clients, Partners, Time, Scorecard, News, Training, Me.
 // Admins (role admin, never managers) also get Business and Payroll, after Time (before Scorecard).
 // Everyone else, and admins in Bartender view: Events, Training, News, Me.
 // Training has a badge for anything not yet read or acknowledged.
@@ -66,13 +66,14 @@ export function headerLinks(showAdmin: boolean, counts: NavCounts, showBusiness 
     return [
       home,
       { href: "/team/admin/events", label: "Staffing", badge: 0, match: ["/team/admin/events", "/team/admin/e", "/team/admin/preview", "/team/admin/stores", "/team/admin/leftovers"], inline: true },
+      { href: "/team/admin/orders", label: "Orders", badge: 0, match: ["/team/admin/orders"], inline: true },
       { href: "/team/admin/staff", label: "Staff", badge: 0, match: ["/team/admin/staff", "/team/admin/syrups"], inline: true },
       { href: "/team/admin/clients", label: "Clients", badge: 0, match: ["/team/admin/clients"], inline: true },
       { href: "/team/admin/partners", label: "Partners", badge: 0, match: ["/team/admin/partners"], inline: true },
       { href: "/team/admin/timesheets", label: "Time", badge: 0, match: ["/team/admin/timesheets"], inline: true },
       ...(showBusiness
         ? [
-            { href: "/team/admin/business", label: "Business", badge: 0, match: ["/team/admin/business", "/team/admin/receipts"], inline: true },
+            { href: "/team/admin/business", label: "Business", badge: 0, match: ["/team/admin/business", "/team/admin/receipts", "/team/admin/item-costs"], inline: true },
             { href: "/team/admin/payroll", label: "Payroll", badge: 0, match: ["/team/admin/payroll"], inline: true },
           ]
         : []),

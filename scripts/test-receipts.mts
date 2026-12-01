@@ -345,7 +345,8 @@ check("The pickup prompt links to the event's Receipts tab when a receipt is in"
 
 // ----- 11. The admin page: filters, totals and CSV -----
 reset();
-db.sessions.push(event("dec", "2026-12-20", "1 Oak St, Dallas, TX"));
+const decDay = addDays(today, 60); // well after "next" (today + 5), whatever today is
+db.sessions.push(event("dec", decDay, "1 Oak St, Dallas, TX"));
 db.event_assignments.push({ id: "x9", session_id: "dec", staff_id: "b2", status: "accepted" });
 await add("next", sam, { kind: "ice", amount: "24", note: "Kroger, 10 bags" });
 await add("next", admin, { kind: "supplies", amount: "100", payer: "company", note: 'Costco "bulk"' });
@@ -360,7 +361,8 @@ check("Admins get every receipt across events", all.ready && all.items.length ==
 check("The person filter lists the people on receipts", all.people.map((p) => p.name).join() === "Kim Diaz,Sam Lee");
 const f = (q: Record<string, string>) => rules.filterReceipts(all.items, rules.parseFilters(q));
 check("No filters: everything, newest event first", f({}).length === 4 && f({})[0].sessionId === "dec");
-check("Filter by event date range", f({ from: "2026-12-01", to: "2026-12-31" }).every((r) => r.sessionId === "dec") && f({ from: "2026-12-01", to: "2026-12-31" }).length === 2);
+const range = { from: addDays(today, 30), to: addDays(today, 90) };
+check("Filter by event date range", f(range).every((r) => r.sessionId === "dec") && f(range).length === 2);
 check("Filter by status", f({ status: "approved" }).length === 1 && f({ status: "not_approved" })[0].reason === "Personal" && f({ status: "submitted" }).length === 2);
 check("Filter by type", f({ kind: "supplies" }).length === 1 && f({ kind: "supplies" })[0].paidBy === "company");
 check("Filter by payer", f({ payer: "company" }).length === 1 && f({ payer: "staff" }).length === 3);
@@ -373,7 +375,7 @@ check("Totals for the filtered set", t.count === 2 && t.cents === 2350 && t.bySt
 const csv = rules.receiptsCsv(f({}), "https://plan.test").trim().split("\r\n");
 check("CSV columns", csv[0] === "Event date,Event,Person,Payer,Type,Amount,Note,Status,Approved by,Approved on,Photos", csv[0]);
 const kimLine = csv.find((l) => l.includes("Menu printing"))!;
-check("CSV row: event date, person, payer, type, amount, status, approved by and on", kimLine.startsWith("2026-12-20,") && kimLine.includes(",Kim Diaz,Staff,Menu printing,15.50,,Approved,Kenneth Smith,") && new RegExp(`,${today},`).test(kimLine), kimLine);
+check("CSV row: event date, person, payer, type, amount, status, approved by and on", kimLine.startsWith(`${decDay},`) && kimLine.includes(",Kim Diaz,Staff,Menu printing,15.50,,Approved,Kenneth Smith,") && new RegExp(`,${today},`).test(kimLine), kimLine);
 check("CSV row: a link to each photo, through the access check", /https:\/\/plan\.test\/api\/team\/receipts\/photo\?id=[\w-]+&n=0$/.test(kimLine), kimLine);
 check("CSV: Company receipts say Company, and notes are quoted", csv.some((l) => l.includes(',,Company,Supplies,100.00,"Costco ""bulk""",Submitted,,,')) && csv.some((l) => l.includes('"Kroger, 10 bags"')));
 check("CSV: Not approved rows carry no approver", csv.some((l) => l.includes(",Not approved,,,")));

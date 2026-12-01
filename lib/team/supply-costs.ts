@@ -12,6 +12,7 @@ export interface CatalogRow {
   cost_cents: number;
   store: string;
   aliases: string[]; // other names the Shopping list uses for this product
+  last_paid_cents?: number | null; // the last price paid on a confirmed order receipt, before tax and fees
 }
 
 export interface CatalogInput {
@@ -171,6 +172,7 @@ export interface BuyLine {
   ref: string;
   name: string;
   quantity: string; // "5 bottles"
+  fromSupply?: boolean; // on a "Bring from your supply" store
 }
 
 export interface LineCost {
@@ -179,6 +181,7 @@ export interface LineCost {
   quantity: number;
   unitCents: number;
   cents: number;
+  paid: boolean; // the unit cost is the last price paid, not the typed catalog cost
 }
 
 /** The leading number of a quantity ("5 bottles", "2 to 3 bags" reads 3, "½ case" reads 0.5). Null when there is none. */
@@ -201,7 +204,9 @@ function keysOf(c: CatalogRow): string[] {
 /**
  * Match "we buy" lines to the catalog by name and aliases (case, punctuation,
  * and plurals do not matter). The estimate is each matched line's cost times
- * its quantity. Lines with no match, or no number in the quantity, have no cost yet.
+ * its quantity: the last price paid on a confirmed order receipt when there is
+ * one, else the typed catalog cost. Lines with no match, or no number in the
+ * quantity, have no cost yet.
  */
 export function matchLines(lines: BuyLine[], catalog: CatalogRow[]): { cents: number; byRef: Record<string, LineCost | null>; unmatched: string[] } {
   const index = new Map<string, CatalogRow>();
@@ -218,8 +223,9 @@ export function matchLines(lines: BuyLine[], catalog: CatalogRow[]): { cents: nu
       unmatched.push(l.name);
       continue;
     }
-    const c = Math.round(hit.cost_cents * qty);
-    byRef[l.ref] = { catalogId: hit.id, product: hit.product, quantity: qty, unitCents: hit.cost_cents, cents: c };
+    const unit = typeof hit.last_paid_cents === "number" ? hit.last_paid_cents : hit.cost_cents;
+    const c = Math.round(unit * qty);
+    byRef[l.ref] = { catalogId: hit.id, product: hit.product, quantity: qty, unitCents: unit, cents: c, paid: typeof hit.last_paid_cents === "number" };
     cents += c;
   }
   return { cents, byRef, unmatched };

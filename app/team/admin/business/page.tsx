@@ -238,6 +238,12 @@ export default async function BusinessPage({ searchParams }: { searchParams: Pro
             </Link>{" "}
             to set what each product costs and import a CSV. Shopping list lines we buy are matched by name or alias.
           </p>
+          <p className="mt-1 text-[15px] text-[#2C2420]">
+            <Link href="/team/admin/item-costs" className="text-[#B5845A] underline">
+              Item costs
+            </Link>{" "}
+            shows what each product really cost on confirmed order receipts. Once a product has a price paid, the estimate uses it.
+          </p>
         </section>
 
         <SettingsForm mileage={mileage} costs={costs!} perGuest={perGuest!} rates={rates} sfPerGuest={sfPerGuest!} />

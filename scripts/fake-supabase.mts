@@ -252,6 +252,10 @@ export const supabase = {
       },
       list: async () => ({ data: [], error: null }),
       createSignedUploadUrl: async (p: string) => ({ data: { signedUrl: `https://upload.test/${bucket}/${p}?token=t`, path: p, token: "t" }, error: null }),
+      download: async (p: string) => {
+        const o = objects.get(`${bucket}/${p}`);
+        return o ? { data: new Blob([new Uint8Array(o.size)], { type: o.contentType }), error: null } : { data: null, error: { message: "Object not found" } };
+      },
       info: async (p: string) => {
         const o = objects.get(`${bucket}/${p}`);
         return o ? { data: { size: o.size, contentType: o.contentType }, error: null } : { data: null, error: { message: "Object not found" } };

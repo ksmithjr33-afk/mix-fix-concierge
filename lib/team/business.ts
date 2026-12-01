@@ -39,6 +39,7 @@
 import type { CostSettings } from "@/lib/team/business-settings";
 import { otherCostsCovered, REIMBURSED_LABEL, type ReimbursementKind } from "@/lib/team/reimbursements";
 import { COMPANY_COST_LABEL, receiptCosts, SUPPLIES_FROM_RECEIPTS, type ApprovedReceipt } from "@/lib/team/receipts";
+import { suppliesFromOrders, SUPPLIES_BASIS_LABEL, type CostedLine, type OrderActual, type SuppliesBasis } from "@/lib/team/supply-orders";
 
 export const DEPOSIT_DUE_DAYS = 14; // the balance is due 14 days before the event
 export const CARD_CHARGES = 2; // deposit and balance
@@ -114,6 +115,9 @@ export interface BusinessInputs {
   other: OtherCost[];
   reimbursements?: { kind: ReimbursementKind; cents: number }[]; // everyone's on this event
   receipts?: ApprovedReceipt[]; // approved receipts on this event
+  // Confirmed order receipts on this event, and each Shopping list line's own estimate (admins only):
+  orders?: OrderActual | null;
+  costedLines?: CostedLine[];
   settings: CostSettings;
 }
 
@@ -136,7 +140,7 @@ export const COST_KEYS: CostKey[] = ["labor", "burden", "mileage", "tips", "supp
 export type LaborSource = "booking" | "crew" | "actual";
 export const LABOR_LABEL: Record<LaborSource, string> = { booking: "estimate from booking", crew: "estimate from crew", actual: "actual" };
 
-export type SuppliesMethod = "manual" | "receipts" | "catalog" | "partial" | "per_guest" | "missing";
+export type SuppliesMethod = "manual" | "receipts" | "catalog" | "partial" | "per_guest" | "missing" | "actual" | "partly_actual";
 export const SUPPLIES_METHOD_LABEL: Record<SuppliesMethod, string> = {
   manual: "entered by hand",
   receipts: SUPPLIES_FROM_RECEIPTS,
@@ -144,7 +148,45 @@ export const SUPPLIES_METHOD_LABEL: Record<SuppliesMethod, string> = {
   partial: "partly costed",
   per_guest: "estimate per guest",
   missing: "per guest estimate not set",
+  actual: SUPPLIES_BASIS_LABEL.actual,
+  partly_actual: SUPPLIES_BASIS_LABEL.partly_actual,
 };
+
+/** "Supplies, actual" next to "Supplies, estimate", for the Business tab. */
+export interface SuppliesCompare {
+  basis: SuppliesBasis;
+  actualCents: number | null; // confirmed orders; null with none
+  estimateCents: number | null; // the Shopping list estimate, as if there were no orders
+  note: string;
+}
+
+export const REPEAT_NOTE = "check they do not repeat an order";
+
+/**
+ * Supplies once an event has confirmed orders: actual for the lines the orders
+ * cover plus the estimate for the rest ("Partly actual"), or all actual when
+ * they cover the list. Approved Supplies receipts add on top as actual, with a
+ * note to check they do not repeat an order. Null when there are no orders, so
+ * the plain rule applies. A hand entered amount still wins (checked first).
+ */
+export function suppliesWithOrders(
+  orders: OrderActual | null | undefined,
+  costed: CostedLine[],
+  perGuestCents: number | null,
+  guests: number | null,
+  fromReceipts: { cents: number; count: number } | null
+): { cents: number | null; method: SuppliesMethod; note: string } | null {
+  if (!orders || (orders.cents === 0 && Object.keys(orders.byRef).length === 0)) return null;
+  const perGuest = perGuestCents === null ? null : perGuestCents * (guests ?? 0);
+  const split = suppliesFromOrders(costed, orders, perGuest);
+  const receipts = fromReceipts && fromReceipts.count > 0 ? fromReceipts : null;
+  const parts = [`${usd(split.actualCents)} from orders`];
+  if (split.uncovered > 0) parts.push(split.restCents === null ? `${split.uncovered} ${split.uncovered === 1 ? "item" : "items"} need the per guest estimate` : `${usd(split.restCents)} estimated for ${split.uncovered} ${split.uncovered === 1 ? "item" : "items"}`);
+  if (receipts) parts.push(`${usd(receipts.cents)} in supplies receipts added, ${REPEAT_NOTE}`);
+  const method: SuppliesMethod = split.basis === "actual" ? "actual" : "partly_actual";
+  if (split.restCents === null) return { cents: null, method: "missing", note: parts.join("; ") };
+  return { cents: split.actualCents + split.restCents + (receipts?.cents ?? 0), method, note: `${SUPPLIES_METHOD_LABEL[method]}: ${parts.join("; ")}` };
+}
 
 export interface CostLine {
   key: CostKey;
@@ -183,6 +225,7 @@ export interface EventBusiness {
   };
   labor: LaborSource;
   supplies: SuppliesMethod;
+  suppliesCompare: SuppliesCompare | null; // null with no confirmed orders on the event
   costs: CostLine[];
   costCents: number; // the costs counted, added up
   missing: Missing[];
@@ -305,7 +348,18 @@ export function eventBusiness(i: BusinessInputs): EventBusiness {
   const fromSupplyReceipts = allReimbursed.length - reimbursements.length;
   const covered = otherCostsCovered(i.other, reimbursements);
   const receipts = receiptCosts(i.receipts ?? []);
-  const supplies = suppliesEstimate(f?.supplies_cents ?? null, i.supplyLines, i.perGuestCents, i.guests, { cents: receipts.suppliesCents, count: receipts.suppliesCount });
+  const receiptSupplies = { cents: receipts.suppliesCents, count: receipts.suppliesCount };
+  const withOrders = f?.supplies_cents == null ? suppliesWithOrders(i.orders, i.costedLines ?? [], i.perGuestCents, i.guests, receiptSupplies) : null;
+  const supplies = withOrders ?? suppliesEstimate(f?.supplies_cents ?? null, i.supplyLines, i.perGuestCents, i.guests, receiptSupplies);
+  const hasOrders = !!i.orders && (i.orders.cents !== 0 || Object.keys(i.orders.byRef).length > 0);
+  const suppliesCompare: SuppliesCompare | null = hasOrders
+    ? {
+        basis: withOrders?.method === "actual" ? "actual" : withOrders ? "partly_actual" : "estimate",
+        actualCents: i.orders!.cents,
+        estimateCents: suppliesEstimate(null, i.supplyLines, i.perGuestCents, i.guests, null).cents,
+        note: withOrders ? "" : SUPPLIES_METHOD_LABEL.manual,
+      }
+    : null;
   const settingsText = `Set a per guest estimate for ${i.packageLabel} in Business settings`;
   if (supplies.cents === null) missing.push({ key: "per_guest", text: settingsText, href: SETTINGS_HREF });
 
@@ -349,6 +403,7 @@ export function eventBusiness(i: BusinessInputs): EventBusiness {
     },
     labor: labor.source,
     supplies: supplies.method,
+    suppliesCompare,
     costs,
     costCents,
     missing,

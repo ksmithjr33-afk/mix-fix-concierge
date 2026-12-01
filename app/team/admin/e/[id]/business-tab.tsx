@@ -155,6 +155,16 @@ export default function BusinessTab({ view, billing = null }: { view: EventBusin
             <span className="tabular-nums">{money(b.costCents)}</span>
           </li>
         </ul>
+        {b.suppliesCompare && (
+          <dl className="mt-2 grid grid-cols-[1fr_auto] gap-x-3 gap-y-1 text-[15px] text-[#2C2420] tabular-nums rounded-xl bg-[#F5F0EB] px-3 py-2" aria-label="Supplies, actual and estimate">
+            <dt>Supplies, actual</dt>
+            <dd className="text-right">{b.suppliesCompare.actualCents === null ? "none" : money(b.suppliesCompare.actualCents)}</dd>
+            <dt>Supplies, estimate</dt>
+            <dd className="text-right">{b.suppliesCompare.estimateCents === null ? "no estimate" : money(b.suppliesCompare.estimateCents)}</dd>
+            <dt className="text-sm text-[#6B5D52]">Profit uses</dt>
+            <dd className="text-right text-sm text-[#6B5D52]">{b.suppliesCompare.note || (b.suppliesCompare.basis === "actual" ? "Actual" : "Partly actual")}</dd>
+          </dl>
+        )}
         <SuppliesForm sessionId={view.sessionId} manual={view.manualSupplies} />
         {!view.manualSupplies && b.supplies !== "receipts" && view.supplies && view.supplies.unmatched.length > 0 && (
           <div className="mt-2">

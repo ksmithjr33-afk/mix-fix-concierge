@@ -46,6 +46,8 @@ import { barReadyEntries } from "@/lib/team/bar-ready-db";
 import { allowedTab, isManagerTab, managerTabsFor, type ManagerTab } from "@/lib/team/manager-tabs";
 import { eventBusinessFor } from "@/lib/team/business-db";
 import { supplyCostFor } from "@/lib/team/supply-costs-db";
+import { orderActualFor } from "@/lib/team/supply-orders-db";
+import { ORDERS_PATH } from "@/lib/team/supply-orders";
 import BusinessTab from "./business-tab";
 import { Details, DrinkSections, WhatChanged } from "../../../e/[id]/event-details";
 import EditableDetails from "./editable-details";
@@ -280,6 +282,8 @@ async function AdminEventPage({
         })
       : null,
   ]);
+  // Paid prices from confirmed order receipts: admins only (null for managers).
+  const paidOrders = on("order") && !planning ? await orderActualFor(me, id).catch(() => null) : null;
   const repeat = repeatLabel(eventNumber);
   // Details: the Planning card while unfinished, and the date or start time the client changed at finish.
   const [conciergeBegun, finishChange] = on("details")
@@ -527,10 +531,17 @@ async function AdminEventPage({
     order: () => planning ? placeholder : (
       <>
       <OrderWindowStrip data={orderWindows} />
+      {/* Order receipts: admins and managers add them; paid prices on lines are admins only (orderActualFor is null for managers). */}
+      <div className="flex justify-end print:hidden">
+        <Link href={`${ORDERS_PATH}/new?event=${encodeURIComponent(id)}`} className="rounded-lg border border-[#B5845A] px-3 py-2 text-sm font-semibold text-[#8A5F3C]">
+          Add order receipt
+        </Link>
+      </div>
       <OrderSheet
         initial={sheet}
         timeZone={v.timeZone}
         costs={supplyCosts ? { cents: supplyCosts.cents, unmatched: supplyCosts.unmatched.length, byRef: Object.fromEntries(Object.entries(supplyCosts.byRef).map(([k, c]) => [k, c ? { cents: c.cents, unitCents: c.unitCents } : null])) } : null}
+        paid={paidOrders && paidOrders.cents !== 0 ? paidOrders.byRef : null}
       />
       </>
     ),

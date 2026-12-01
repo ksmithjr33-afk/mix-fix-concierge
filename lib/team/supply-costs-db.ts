@@ -8,6 +8,7 @@ import type { StaffMember } from "@/lib/team/event-view";
 import { isFullAdmin } from "@/lib/team/roles";
 import { staffSheet } from "@/lib/order-sheet-db";
 import type { Sheet } from "@/lib/order-sheet";
+import { storeKind, type StoreInfo } from "@/lib/order-sheet-shared";
 import { cleanRow, matchLines, previewImport, type BuyLine, type CatalogRow, type ImportPreview, type LineCost } from "@/lib/team/supply-costs";
 
 type Result<T = object> = ({ ok: true } & T) | { ok: false; error: string; status: number };
@@ -20,18 +21,20 @@ export interface SupplyCost {
   lines: number; // every "we buy" line, costed or not
   catalogEmpty: boolean;
   unmatched: string[]; // "we buy" lines with no cost yet
+  fromSupplyRefs: string[]; // lines on a "Bring from your supply" store
 }
 
 export async function catalogRows(viewer: StaffMember): Promise<CatalogRow[]> {
   if (!isFullAdmin(viewer.role)) return [];
   const { data, error } = await supabase.from("supply_catalog").select("*").order("product", { ascending: true });
   if (error || !data) return [];
-  return (data as CatalogRow[]).map((r) => ({ ...r, brand: r.brand ?? "", size: r.size ?? "", store: r.store ?? "", aliases: r.aliases ?? [] }));
+  return (data as CatalogRow[]).map((r) => ({ ...r, brand: r.brand ?? "", size: r.size ?? "", store: r.store ?? "", aliases: r.aliases ?? [], last_paid_cents: r.last_paid_cents ?? null }));
 }
 
 /** The "we buy" lines on a Shopping list: not the client's own, not removed. */
-export function buyLines(view: { sheet: Sheet }): BuyLine[] {
-  return view.sheet.sections.flatMap((s) => s.lines.filter((l) => !l.clientBuys && !l.gone).map((l) => ({ ref: l.ref, name: l.fields.name, quantity: l.fields.quantity })));
+export function buyLines(view: { sheet: Sheet; stores?: StoreInfo[] }): BuyLine[] {
+  const supply = new Set((view.stores ?? []).filter((s) => storeKind(s) === "supply").map((s) => s.id));
+  return view.sheet.sections.flatMap((s) => s.lines.filter((l) => !l.clientBuys && !l.gone).map((l) => ({ ref: l.ref, name: l.fields.name, quantity: l.fields.quantity, fromSupply: !!l.store && supply.has(l.store) })));
 }
 
 /**
@@ -40,12 +43,12 @@ export function buyLines(view: { sheet: Sheet }): BuyLine[] {
  * live, so it follows every Shopping list change. Null for anyone but an admin.
  * With no catalog yet every line is uncosted.
  */
-export async function supplyCostFor(viewer: StaffMember, session: SessionRow, sheet?: { sheet: Sheet }, catalog?: CatalogRow[]): Promise<SupplyCost | null> {
+export async function supplyCostFor(viewer: StaffMember, session: SessionRow, sheet?: { sheet: Sheet; stores?: StoreInfo[] }, catalog?: CatalogRow[]): Promise<SupplyCost | null> {
   if (!isFullAdmin(viewer.role)) return null;
   const [rows, view] = await Promise.all([catalog ? Promise.resolve(catalog) : catalogRows(viewer), sheet ? Promise.resolve(sheet) : staffSheet(session).catch(() => null)]);
   const lines = view ? buyLines(view) : [];
   const m = matchLines(lines, rows);
-  return { cents: m.cents, byRef: m.byRef, matched: Object.values(m.byRef).filter(Boolean).length, lines: lines.length, catalogEmpty: rows.length === 0, unmatched: m.unmatched };
+  return { cents: m.cents, byRef: m.byRef, matched: Object.values(m.byRef).filter(Boolean).length, lines: lines.length, catalogEmpty: rows.length === 0, unmatched: m.unmatched, fromSupplyRefs: lines.filter((l) => l.fromSupply).map((l) => l.ref) };
 }
 
 const toDb = (v: { product: string; brand: string; size: string; costCents: number; store: string; aliases: string[] }, admin: StaffMember) => ({

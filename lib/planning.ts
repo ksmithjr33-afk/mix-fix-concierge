@@ -34,18 +34,18 @@ export function isPlanning(s: { status?: unknown } | null | undefined): boolean 
   return !!s && s.status === "in_progress";
 }
 
-/** "2026-11-25" from a created_at (UTC, with or without a zone suffix), or null. */
-function utcDay(v: unknown): string | null {
+/** The Central day ("2026-11-25") of a created_at (UTC, with or without a zone suffix), or null. */
+function centralDay(v: unknown): string | null {
   if (typeof v !== "string" || !v.trim()) return null;
   const d = new Date(/[zZ]|[+-]\d\d:?\d\d$/.test(v) ? v : `${v}Z`);
-  return isNaN(d.getTime()) ? null : d.toISOString().slice(0, 10);
+  return isNaN(d.getTime()) ? null : chicagoToday(d);
 }
 
 /** The day they booked: booked_on (events added by hand), else the day the row was made. */
 export function bookedDay(s: Row): string | null {
   const r = f(s);
   const on = typeof r.booked_on === "string" && /^\d{4}-\d{2}-\d{2}/.test(r.booked_on) ? r.booked_on.slice(0, 10) : null;
-  return on ?? utcDay(r.created_at);
+  return on ?? centralDay(r.created_at);
 }
 
 /** Whole days from the day they booked to today (Central). Null without a booked day. */
@@ -70,7 +70,7 @@ export function showsOnTeam(s: Row): boolean {
   if (!isPlanning(s)) return false;
   const day = eventDay(f(s).event_date);
   if (day && day >= PLANNING_SINCE) return true;
-  const booked = utcDay(f(s).created_at);
+  const booked = centralDay(f(s).created_at);
   return !!booked && booked >= PLANNING_SINCE;
 }
 

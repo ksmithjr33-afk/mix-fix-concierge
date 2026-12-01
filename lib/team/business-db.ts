@@ -26,6 +26,7 @@ import { bookedGuestCount } from "@/lib/booked-facts";
 import { catalogRows, supplyCostFor, type SupplyCost } from "@/lib/team/supply-costs-db";
 import type { CatalogRow } from "@/lib/team/supply-costs";
 import { approvedReceiptsFor } from "@/lib/team/receipts-db";
+import { orderActualFor } from "@/lib/team/supply-orders-db";
 import { allPayments, dollarsToCents, eventBusiness, isYmd, type EventBusiness, type FinanceRow, type OtherCost, type Payment } from "@/lib/team/business";
 
 type Result<T = object> = ({ ok: true } & T) | { ok: false; error: string; status: number };
@@ -116,7 +117,7 @@ export function supplyPackage(name: unknown): SupplyPackage {
 /** The Business tab for one event. Null for anyone but an admin. Payroll hands in the payout sheet it already built. */
 export async function eventBusinessFor(viewer: StaffMember, session: SessionRow, now: Date = new Date(), shared?: BusinessShared | null, built?: PayoutSheet | null): Promise<EventBusinessView | null> {
   if (!isFullAdmin(viewer.role)) return null;
-  const [finance, other, payments, payout, settings, perGuest, supplies, rates, receipts, sfPerGuest] = await Promise.all([
+  const [finance, other, payments, payout, settings, perGuest, supplies, rates, receipts, sfPerGuest, orders] = await Promise.all([
     financeRow(session.id),
     otherCosts(session.id),
     eventPayments(session.id),
@@ -127,6 +128,7 @@ export async function eventBusinessFor(viewer: StaffMember, session: SessionRow,
     packageRates(),
     approvedReceiptsFor(session.id),
     shared?.sfPerGuest ?? sfSuppliesSettings(viewer),
+    orderActualFor(viewer, session.id),
   ]);
   const serviceFee = sessionPricingModel(session) === "service_fee";
   const sfKey = serviceFee ? serviceFeePackage(eventData(session).package ?? session.package_type) : null;
@@ -161,6 +163,8 @@ export async function eventBusinessFor(viewer: StaffMember, session: SessionRow,
     other,
     reimbursements: rows.flatMap((r) => r.reimbursements.map((x) => ({ kind: x.kind, cents: x.cents }))),
     receipts,
+    orders,
+    costedLines: supplies ? Object.entries(supplies.byRef).map(([ref, c]) => ({ ref, estimateCents: c ? c.cents : null, fromSupply: supplies.fromSupplyRefs.includes(ref) })) : [],
     settings: settings!,
   });
   return {

@@ -80,6 +80,8 @@ check("Shows: booked on or after Nov 25, 2026, whatever the date", p.showsOnTeam
 check("Hidden: an older unfinished booking dated before Nov 25, 2026", !p.showsOnTeam({ id: "a", status: "in_progress", event_date: "2026-11-24", created_at: "2026-10-01T00:00:00" } as never));
 check("Hidden: any other status (a draft)", !p.showsOnTeam({ id: "a", status: "draft", event_date: addDays(today, 5) } as never));
 check("Days since booked, from booked_on first", p.daysSinceBooked({ id: "a", booked_on: addDays(today, -6), created_at: "2020-01-01T00:00:00" } as never) === 6 && p.daysSinceBooked(row) === 3);
+check("The booked day is the Central day: booked 7 PM Central Nov 27 (Nov 28 UTC), seen 7 PM Central Nov 30 (Dec 1 UTC), is 3 days",
+  p.bookedDay({ id: "a", created_at: "2026-11-28T01:00:00" } as never) === "2026-11-27" && p.daysSinceBooked({ id: "a", created_at: "2026-11-28T01:00:00" } as never, new Date("2026-12-01T01:00:00Z")) === 3);
 const ch = p.finishChanges(row, { event_date: addDays(today, 11), bar_service_start: "7:00 PM" });
 check("Finish changes: the date and the start time, when they differ from the booking", !!ch.date && ch.start === "7:00 PM");
 check("Finish changes: none when the client kept them", (() => { const c = p.finishChanges(row, { event_date: addDays(today, 10), bar_service_start: "6pm" }); return !c.date && !c.start; })());

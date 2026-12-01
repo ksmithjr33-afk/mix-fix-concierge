@@ -396,9 +396,11 @@ function Line({
   onCopied,
   sectionLabel,
   costs = null,
+  paid = null,
   answers = null,
 }: {
   costs?: SheetCosts["byRef"] | null;
+  paid?: Record<string, number> | null; // admins only: what confirmed order receipts paid for this line, tax and fees in
   answers?: Record<string, AdminLineAnswers> | null;
   line: SheetLine;
   stores: StoreInfo[];
@@ -459,6 +461,9 @@ function Line({
           <span className={`ml-2 whitespace-nowrap text-[12px] tabular-nums print:hidden ${costs[line.ref] ? "text-[#2C5E2E]" : "text-[#9A7049]"}`}>
             {costs[line.ref] ? `$${(costs[line.ref]!.cents / 100).toFixed(2)}` : "No cost yet"}
           </span>
+        )}
+        {paid && paid[line.ref] !== undefined && (
+          <span className="ml-2 whitespace-nowrap text-[12px] font-semibold tabular-nums text-[#2C5E2E] print:hidden">Paid ${(paid[line.ref] / 100).toFixed(2)}</span>
         )}
         {sectionLabel && <span className="ml-2 whitespace-nowrap text-[11px] uppercase tracking-wide text-[#888] print:hidden">{sectionLabel}</span>}
       </button>
@@ -903,7 +908,7 @@ const page = "doc-page mx-auto w-full max-w-[8.5in] px-4 py-6 sm:px-[0.9in] sm:p
 /** Supply costs on the Shopping list: admins only. The server sends null to managers. */
 export type SheetCosts = { cents: number; unmatched: number; byRef: Record<string, { cents: number; unitCents: number } | null> };
 
-export default function OrderSheet({ initial, timeZone, costs = null }: { initial: SheetView; timeZone: string; title?: string; costs?: SheetCosts | null }) {
+export default function OrderSheet({ initial, timeZone, costs = null, paid = null }: { initial: SheetView; timeZone: string; title?: string; costs?: SheetCosts | null; paid?: Record<string, number> | null }) {
   const [view, setView] = useState(initial);
   const [mode, setMode] = useState<"sheet" | "store">("sheet");
   const [error, setError] = useState("");
@@ -951,7 +956,7 @@ export default function OrderSheet({ initial, timeZone, costs = null }: { initia
   const sectionTitle = (id: SectionId) => SECTIONS.find((s) => s.id === id)?.title ?? "";
   const flagged = view.sheet.sections.flatMap((s) => s.lines).filter((l) => l.conflict || l.gone).length;
   const deliveryInUse = view.sheet.sections.some((s) => s.lines.some((l) => l.store === "delivery"));
-  const lineProps = { stores: view.stores, open, setOpen, call, tz: timeZone, onAddStore: setAddFor, onCopied: copied, costs: costs?.byRef ?? null, answers: view.answers?.byRef ?? null };
+  const lineProps = { stores: view.stores, open, setOpen, call, tz: timeZone, onAddStore: setAddFor, onCopied: copied, costs: costs?.byRef ?? null, paid, answers: view.answers?.byRef ?? null };
   const textTeam = async () => {
     setSaving((n) => n + 1);
     setError("");

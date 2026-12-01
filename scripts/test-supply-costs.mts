@@ -111,7 +111,7 @@ function files(dir: string): string[] {
   });
 }
 const code = [...files("app"), ...files("lib")].filter((f) => /\.(ts|tsx)$/.test(f));
-check("The catalog table is read only in the supply costs module", code.filter((f) => src(f).includes('"supply_catalog"')).join() === "lib/team/supply-costs-db.ts");
+check("The catalog table is read only in the supply costs module and the order receipts module", code.filter((f) => src(f).includes('"supply_catalog"')).join() === "lib/team/supply-costs-db.ts,lib/team/supply-orders-db.ts");
 check("Every supply costs function checks for an admin first", ["catalogRows", "supplyCostFor", "catalogAction"].every((fn) => new RegExp(`export async function ${fn}\\([^\\n]*\\{\\n  if \\(!isFullAdmin\\(`).test(src("lib/team/supply-costs-db.ts"))));
 check("The catalog route answers 403 to anyone but an admin", src("app/api/team/admin/business/supplies/route.ts").includes('if (!staff || !isFullAdmin(staff.role)) return NextResponse.json({ error: "Admins only." }, { status: 403 });'));
 check("The catalog page is admins only", src("app/team/admin/business/supplies/page.tsx").includes('await requireFullAdmin("/team/admin/business/supplies")'));
