@@ -9,8 +9,13 @@
 // spots are open, the first two groups go out together from the start.
 //
 // Only daytime counts toward the head start and the window: 9:00 AM to 8:00
-// PM in the event's market. Offers only go out in daytime, so quiet hours
-// (9:00 PM to 8:00 AM) are always respected.
+// PM in the event's market. The offer texts themselves go out at any hour,
+// quiet hours included: the first offer goes the moment offers start, and any
+// offer that comes due (a pass, a withdrawn request) goes right away, so a last
+// minute booking never waits for the morning.
+//
+// Anyone already on another event that day (lib/team/same-day-db.ts) is
+// skipped like someone off that day, and offered again if they come off it.
 //
 // PRIVACY: staff never see a group, a place, the order, or who was offered
 // before them. Nothing a staff member sees or receives (offerText and the
@@ -20,6 +25,9 @@
 import { addDays } from "@/lib/team/availability";
 import { todayIn, zonedInstant } from "@/lib/team/time";
 import { MARKETS, type Market } from "@/lib/team/markets";
+
+/** Admins and managers only. Kept here (pure) so the offer rules and the database side share it. */
+export const SAME_DAY_REASON = "Already on an event that day";
 
 export const SETTINGS_KEY = "ranked_offers";
 export const DAY_START_HOUR = 9; // daytime starts 9:00 AM
@@ -235,6 +243,7 @@ export interface EventFit {
 export interface Busy {
   unavailable: Set<string>; // marked the date off
   onEvent: Set<string>; // already on this event (offered or accepted)
+  sameDay: Set<string>; // on another event that day, in any role, or a request waiting there
   overlapping: Set<string>; // on another event at the same time
   certIssue: Record<string, string>; // only while certifications are enforced
 }
@@ -247,6 +256,7 @@ export function skipReason(c: Candidate, ev: EventFit, busy: Busy): string | nul
   if (busy.onEvent.has(c.id)) return "Already on this event";
   if (busy.unavailable.has(c.id)) return "Off that day";
   if (offOnWeekday(c.off_weekdays, ev.day)) return `Never works ${WEEKDAY_NAMES[weekdayOf(ev.day!)]}s`;
+  if (busy.sameDay.has(c.id)) return SAME_DAY_REASON;
   if (busy.overlapping.has(c.id)) return "On another event at that time";
   if (busy.certIssue[c.id]) return busy.certIssue[c.id];
   if (ev.wedding && !c.weddings) return "Not set for weddings";
@@ -270,10 +280,14 @@ export interface Planned extends Ranked {
 
 function stagger(groups: Ranked[][], start: Date, s: Pick<OfferSettings, "headStartMin" | "windowMin">, tz: string): Map<string, Date> {
   const out = new Map<string, Date>();
-  let groupStart = nextDaytime(start, tz);
+  let groupStart = start;
+  let first = true;
   for (const g of groups) {
     if (g.length === 0) continue;
-    g.forEach((p, i) => out.set(p.staffId, addDaytime(groupStart, i * s.headStartMin, tz)));
+    // The very first offer goes the moment offers start, at any hour; the head
+    // starts and windows after it count daytime only.
+    g.forEach((p, i) => out.set(p.staffId, first && i === 0 ? start : addDaytime(groupStart, i * s.headStartMin, tz)));
+    first = false;
     // The next group starts when this group's window ends, and never before the
     // last person here had their head start.
     groupStart = addDaytime(groupStart, Math.max(s.windowMin, g.length * s.headStartMin), tz);
@@ -309,18 +323,18 @@ export function effectiveDue(step: { due_at: string; due_wide_at?: string | null
   return narrow;
 }
 
-/** May an offer go out right now: due, and daytime in the market (so never in quiet hours). */
-export function sendNow(step: { status: string; due_at: string; due_wide_at?: string | null }, openSpots: number, now: Date, tz: string): boolean {
-  return step.status === "planned" && openSpots > 0 && effectiveDue(step, openSpots) <= now && inDaytime(now, tz);
+/** May an offer go out right now: due, with a spot open. Any hour: offers are never held for quiet hours. */
+export function sendNow(step: { status: string; due_at: string; due_wide_at?: string | null }, openSpots: number, now: Date): boolean {
+  return step.status === "planned" && openSpots > 0 && effectiveDue(step, openSpots) <= now;
 }
 
 /** The next planned offer and its time, for the Team tab. */
-export function nextUp<T extends { status: string; due_at: string; due_wide_at?: string | null }>(steps: T[], openSpots: number, tz: string, now: Date): { step: T; at: Date } | null {
+export function nextUp<T extends { status: string; due_at: string; due_wide_at?: string | null }>(steps: T[], openSpots: number, now: Date): { step: T; at: Date } | null {
   let best: { step: T; at: Date } | null = null;
   for (const s of steps) {
     if (s.status !== "planned") continue;
     const due = effectiveDue(s, openSpots);
-    const at = due < now ? nextDaytime(now, tz) : due;
+    const at = due < now ? now : due;
     if (!best || at < best.at) best = { step: s, at };
   }
   return best;

@@ -7,7 +7,7 @@ import { supabase } from "@/lib/supabase";
 import { lockAcceptedRate, lockMileage } from "@/lib/team/pay-db";
 import { bartenderRows, defaultEventRole, eventRoleOf, isEventRole, roleChangeText, type EventRole } from "@/lib/team/event-roles";
 import { missingRoleColumn, ROLE_NOT_READY, upsertAssignment } from "@/lib/team/event-roles-db";
-import { handAssigned } from "@/lib/team/offers-db";
+import { handAssigned, releaseSameDayHolds } from "@/lib/team/offers-db";
 import { isFullAdmin } from "@/lib/team/roles";
 import { NEEDS_CONFIRM } from "@/lib/team/availability";
 import type { SessionRow } from "@/lib/event-updates";
@@ -168,7 +168,7 @@ export async function assignStaff(
     .eq("staff_id", staffId)
     .maybeSingle();
   if (existing && existing.status !== "declined") return { ok: false, error: `${firstName(staff.name)} is already on this event.`, status: 409 };
-  // Someone who marked the day unavailable, or (when enforced) has no current certification, can still be assigned after a confirm step.
+  // Someone already on another event that day, who marked the day unavailable, or (when enforced) has no current certification, can still be assigned after a confirm step.
   if (!opts.confirmUnavailable) {
     const problem = await confirmProblems(staff, session, "Assign");
     if (problem) return { ok: false, error: problem, status: NEEDS_CONFIRM };
@@ -197,6 +197,8 @@ export async function assignStaff(
   // Assigning by hand always works and ends shift offers for that spot. Never throws.
   // Offers fill Bartender spots only: someone assigned in another role takes no offer spot.
   if (role === "bartender") await handAssigned(session.id, staffId);
+  // In any role, they are now on an event that day: an offer or request they hold elsewhere that day ends. Never throws.
+  await releaseSameDayHolds(session.id, staffId);
   return { ok: true };
 }
 

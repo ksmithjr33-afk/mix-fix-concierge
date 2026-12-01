@@ -21,9 +21,11 @@ import { anyoneBeyondDeveloping, offerOrder } from "@/lib/team/scorecard-ranks-d
 import {
   GROUP_LABEL,
   MODE_LABEL,
+  SAME_DAY_REASON,
   daysUntil,
   planTimes,
   skipReason,
+  type Group,
   type Mode,
   type Planned,
 } from "@/lib/team/offers";
@@ -54,6 +56,8 @@ export interface EventPlan {
   spots: number;
   order: PlanLine[];
   planned: Planned[];
+  sameDay: { staffId: string; name: string; grp: Group; rank: number }[]; // in the run as skipped, offered if they come off the other event
+  sameDayLines: { staffId: string; name: string; group: string; rank: number }[]; // greyed on the Team tab: "Already on an event that day"
   skipped: { name: string; reason: string }[];
   teamApproved: boolean;
   block: string | null; // why offers cannot start now
@@ -65,7 +69,7 @@ export async function planFor(session: SessionRow, viewer: StaffMember | null, n
   const needed = countOnFile(session);
   const asg = await assignmentsOf(session.id);
   const spots = staffingCounts(needed, asg.map((a) => a.status)).stillNeeded;
-  const base: EventPlan = { market, needed, spots, order: [], planned: [], skipped: [], teamApproved: false, block: null };
+  const base: EventPlan = { market, needed, spots, order: [], planned: [], sameDay: [], sameDayLines: [], skipped: [], teamApproved: false, block: null };
   if (!market) return { ...base, block: "Set the event's market first." };
   if (needed === null) return { ...base, block: "No bartender count on file. Set it so offers can start." };
   const day = eventSchedule(eventData(session)).day;
@@ -77,21 +81,30 @@ export async function planFor(session: SessionRow, viewer: StaffMember | null, n
   const busy = await busyFor(session, people.map((p) => p.id), now);
   const fit = eventFit(session);
   const byId = new Map(people.map((p) => [p.id, p]));
+  const busyThatDay: typeof order = [];
   const eligible = order.filter((o) => {
     const p = byId.get(o.staffId)!;
     const reason = skipReason({ id: p.id, name: p.name, role: p.role, active: p.active, in_offers: p.in_offers, markets: staffMarketsOf(p), off_weekdays: p.off_weekdays, weddings: p.rank.weddings, solo: p.rank.solo_guests }, fit, busy);
-    if (reason && reason !== "Already on this event") base.skipped.push({ name: p.name, reason });
+    if (reason === SAME_DAY_REASON) busyThatDay.push(o);
+    else if (reason && reason !== "Already on this event") base.skipped.push({ name: p.name, reason });
     return !reason;
   });
   // Places renumbered among the eligible, so the head start never waits on someone skipped.
   const place = [0, 0, 0];
   const ranked = eligible.map((o) => ({ ...o, rank: ++place[o.grp] }));
+  // Already on an event that day: after the eligible in their group, offered only if they come off it.
+  const sameDay = busyThatDay.map((o) => ({ staffId: o.staffId, name: byId.get(o.staffId)!.name, grp: o.grp, rank: ++place[o.grp] }));
   const settings = await offerSettings();
   const planned = planTimes(ranked, now, spots, settings, marketTz(market));
   const onEvent = asg.filter((a) => a.status !== "declined").map((a) => a.staff_id);
   return {
     ...base,
     planned,
+    sameDay,
+    sameDayLines: sameDay.map((p) => {
+      const self = viewer?.id === p.staffId;
+      return { staffId: p.staffId, name: p.name, group: self ? "" : GROUP_LABEL[p.grp], rank: self ? 0 : p.rank };
+    }),
     teamApproved: await anyoneBeyondDeveloping(onEvent),
     order: planned.map((p) => {
       const self = viewer?.id === p.staffId;
@@ -103,7 +116,7 @@ export async function planFor(session: SessionRow, viewer: StaffMember | null, n
         at: whenIn((spots >= 2 && p.dueWideAt ? p.dueWideAt : p.dueAt).toISOString(), market),
       };
     }),
-    block: planned.length === 0 ? "Nobody is eligible for this event." : null,
+    block: planned.length === 0 ? (sameDay.length ? "Everyone eligible is already on an event that day." : "Nobody is eligible for this event.") : null,
   };
 }
 
@@ -119,7 +132,7 @@ export async function startOffers(by: StaffMember | null, session: SessionRow, n
   if (await liveRun(session.id)) return fail("Offers are already running for this event.");
   const plan = await planFor(session, by, now);
   if (plan.block) return fail(plan.block);
-  const made = await createRun(session, { spots: plan.spots, teamApproved: plan.teamApproved, by, how, planned: plan.planned, now });
+  const made = await createRun(session, { spots: plan.spots, teamApproved: plan.teamApproved, by, how, planned: plan.planned, sameDay: plan.sameDay, now });
   if (!made.ok) return made;
   await advanceRun(made.run, now);
   return { ok: true, runId: made.run.id };
@@ -193,6 +206,7 @@ export async function offersPanel(viewer: StaffMember, session: SessionRow, now:
           startedAt: whenIn(view.run.started_at, view.run.market),
         }
       : null,
-    plan,
+    // The page gets the greyed lines, never the raw groups behind them.
+    plan: plan ? { ...plan, sameDay: [] } : null,
   };
 }

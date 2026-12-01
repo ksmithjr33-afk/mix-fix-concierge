@@ -49,12 +49,13 @@ check("The same instant is daytime in Los Angeles but quiet hours in Dallas", of
 const DST = "2027-03-13"; // the Saturday before clocks go forward
 check("Across the clock change: Saturday 7:30 PM plus 60 is Sunday 9:30 AM local", local(of.addDaytime(at(DST, 19, 30), 60, CT)) === "Sun 09:30");
 const step = (due: Date) => ({ status: "planned", due_at: due.toISOString(), due_wide_at: null });
-check("A due offer never goes out in quiet hours", !of.sendNow(step(at(MON, 20, 30)), 1, at(MON, 21, 30), CT) && !of.sendNow(step(at(MON, 7)), 1, at(MON, 7, 59), CT) && of.sendNow(step(at(MON, 7)), 1, at(MON, 9), CT));
-check("Nothing goes out once every spot is taken", !of.sendNow(step(at(MON, 9)), 0, at(MON, 10), CT));
+check("A due offer goes out at any hour, quiet hours included (9:30 PM, 2:00 AM)", of.sendNow(step(at(MON, 20, 30)), 1, at(MON, 21, 30)) && of.sendNow(step(at(MON, 2)), 1, at(MON, 2)) && of.sendNow(step(at(MON, 7)), 1, at(MON, 7, 59)));
+check("An offer not due yet waits", !of.sendNow(step(at(MON, 9)), 1, at(MON, 8, 59)));
+check("Nothing goes out once every spot is taken", !of.sendNow(step(at(MON, 9)), 0, at(MON, 10)));
 
 // ===== 2. Who is eligible (pure) =====
 const EV: import("../lib/team/offers.ts").EventFit = { market: "dallas", day: "2027-04-17", wedding: false, guests: 100, bartenders: 1 };
-const NOBUSY = { unavailable: new Set<string>(), onEvent: new Set<string>(), overlapping: new Set<string>(), certIssue: {} as Record<string, string> };
+const NOBUSY = { unavailable: new Set<string>(), onEvent: new Set<string>(), sameDay: new Set<string>(), overlapping: new Set<string>(), certIssue: {} as Record<string, string> };
 const cand = (o: Partial<import("../lib/team/offers.ts").Candidate> = {}) => ({ id: "p", name: "P", role: "bartender", active: true, in_offers: false, markets: ["dallas"], off_weekdays: [], weddings: true, solo: null, ...o });
 check("Bartenders are always in offers; admins and managers only when switched on; bar backs, servers and helpers never", of.includedInOffers({ role: "bartender" }) && of.includedInOffers({ role: "admin", in_offers: true }) && of.includedInOffers({ role: "manager", in_offers: true }) && !of.includedInOffers({ role: "manager", in_offers: false }) && ["bar_back", "server", "event_helper"].every((role) => !of.includedInOffers({ role, in_offers: true })));
 check("Eligible: same market, active, free, fits", of.skipReason(cand(), EV, NOBUSY) === null);
@@ -63,6 +64,7 @@ check("Skipped: not active", of.skipReason(cand({ active: false }), EV, NOBUSY) 
 check("Skipped: a date marked off", of.skipReason(cand(), EV, { ...NOBUSY, unavailable: new Set(["p"]) }) === "Off that day");
 check("Skipped: a weekday they never work", of.skipReason(cand({ off_weekdays: [of.weekdayOf(EV.day!)] }), EV, NOBUSY) === "Never works Saturdays");
 check("Skipped: on an overlapping event", of.skipReason(cand(), EV, { ...NOBUSY, overlapping: new Set(["p"]) }) === "On another event at that time");
+check("Skipped: already on an event that day (whatever the times)", of.skipReason(cand(), EV, { ...NOBUSY, sameDay: new Set(["p"]) }) === "Already on an event that day" && of.skipReason(cand(), EV, { ...NOBUSY, sameDay: new Set(["p"]), overlapping: new Set(["p"]) }) === "Already on an event that day");
 check("Skipped: certification (only passed in while enforced)", of.skipReason(cand(), EV, { ...NOBUSY, certIssue: { p: "TABC missing" } }) === "TABC missing");
 check("Skipped: weddings no on a wedding", of.skipReason(cand({ weddings: false }), { ...EV, wedding: true }, NOBUSY) === "Not set for weddings" && of.skipReason(cand({ weddings: false }), EV, NOBUSY) === null);
 check("Guest fit, one bartender: their solo number against all guests", of.skipReason(cand({ solo: 80 }), EV, NOBUSY) === "100 guests, solo number 80" && of.skipReason(cand({ solo: 100 }), EV, NOBUSY) === null);
@@ -91,8 +93,10 @@ check("An empty tier takes no time", of.planTimes([R("c1", 1, 1)], T0, 1, S, CT)
 const late = of.planTimes([R("t1", 0, 1), R("t2", 0, 2), R("c1", 1, 1)], at(MON, 19, 50), 1, S, CT);
 check("Started at 7:50 PM: rank 1 at 7:50, rank 2 after quiet hours at 9:20 AM, Core 3 daytime hours after the start", local(due(late, "t1").dueAt) === "Mon 19:50" && local(due(late, "t2").dueAt) === "Tue 09:20" && local(due(late, "c1").dueAt) === "Tue 11:50");
 const night = of.planTimes([R("t1", 0, 1), R("t2", 0, 2)], at(MON, 22), 1, S, CT);
-check("Started in quiet hours: the first offer waits for 9:00 AM", local(due(night, "t1").dueAt) === "Tue 09:00" && local(due(night, "t2").dueAt) === "Tue 09:30");
-check("Every planned time is daytime, so never in quiet hours", [...one, ...two, ...big, ...late, ...night].every((p) => of.inDaytime(p.dueAt, CT) && (!p.dueWideAt || of.inDaytime(p.dueWideAt, CT))));
+check("Started in quiet hours: the first offer goes right away; the head start after it counts daytime only", local(due(night, "t1").dueAt) === "Mon 22:00" && local(due(night, "t2").dueAt) === "Tue 09:30");
+const twoAm = of.planTimes([R("t1", 0, 1), R("t2", 0, 2), R("c1", 1, 1)], at(MON, 2), 2, S, CT);
+check("Started at 2:00 AM with two spots: the first offer goes at 2:00 AM, the rest on the daytime clock", local(due(twoAm, "t1").dueAt) === "Mon 02:00" && local(due(twoAm, "t2").dueAt) === "Mon 09:30" && local(due(twoAm, "c1").dueWideAt!) === "Mon 10:00");
+check("Apart from that first offer, every planned time is daytime", [...one, ...two, ...big, ...late, ...night, ...twoAm].filter((p) => !(p.staffId === "t1" && (p === night[0] || p === twoAm[0]))).every((p) => of.inDaytime(p.dueAt, CT) && (!p.dueWideAt || of.inDaytime(p.dueWideAt, CT))));
 
 // ===== 4. Request notes (pure) =====
 const base = { wedding: false, guests: 100, holdOverGuests: 150, bartenders: 1, spots: 1, claims: [], teamApproved: false, developing: false };
@@ -175,7 +179,8 @@ db.event_assignments.push({ id: "o1", session_id: "other", staff_id: "c1", statu
 let plan = await sodb.planFor(sess("e0"), asStaff(admin), T0);
 const skipped = Object.fromEntries(plan.skipped.map((s) => [s.name, s.reason]));
 check("Plan: eligible people in order (tier, then rank), Austin and the server never listed", plan.order.map((o) => o.staffId).join(",") === "t1,m2,a2,d1,d2" && !plan.order.some((o) => ["x1", "s1", "m1", "m3", "a1"].includes(o.staffId)));
-check("Plan: a date off, a weekday off, an overlapping event, each with its reason", skipped["Toby Top"] === "Off that day" && skipped["Cal Core"] === "Never works Saturdays" && skipped["Cora Core"] === "On another event at that time");
+check("Plan: a date off and a weekday off, each with its reason", skipped["Toby Top"] === "Off that day" && skipped["Cal Core"] === "Never works Saturdays");
+check("Plan: someone on another event that day is greyed on the Team tab, not offered", !plan.order.some((o) => o.staffId === "c1") && !skipped["Cora Core"] && plan.sameDayLines.length === 1 && plan.sameDayLines[0].name === "Cora Core" && plan.sameDayLines[0].group === "Core");
 check("Plan: ranks renumbered among the eligible, so nobody waits on someone skipped", plan.order.find((o) => o.staffId === "m2")!.rank === 1 && plan.planned.find((p) => p.staffId === "m2")!.dueAt.getTime() === at(MON, 13).getTime());
 check("Plan: the viewer's own line shows no tier or rank", (await sodb.planFor(sess("e0"), asStaff(admin2), T0)).order.find((o) => o.staffId === "a2")!.group === "");
 check("A weekday off also counts for posted shifts and assigning (isUnavailable)", (await avdb.isUnavailable("c2", DAY0)) && (await avdb.unavailableOn(DAY0)).has("c2") && !(await avdb.unavailableOn(dayN(1))).has("c2"));
@@ -360,14 +365,24 @@ const stop = await odb.stopRun(asStaff(admin), run("p1").id, new Date(T0.getTime
 check("Stop: no more offers; anyone offered who never answered is No response and told it is closed", stop.ok && run("p1").status === "stopped" && stepFor("p1", "t1").status === "no_response" && textsTo(t1).some((t) => t.message.includes("is closed")) && stepFor("p1", "c1").status === "closed");
 check("Staff controls are refused", !(await odb.pauseRun(asStaff(t1), run("p1").id)).ok && !(await odb.skipStep(asStaff(t1), stepFor("p1", "c1").id)).ok && !(await sodb.startOffers(asStaff(t1), sess("p1"), T0)).ok);
 
-// ===== 10. Quiet hours with the database =====
+// ===== 10. Offers go out at any hour; reminders still wait for daytime =====
 reset([ev("q1", DAY0)]);
-await sodb.startOffers(asStaff(admin), sess("q1"), at(MON, 21, 30));
-check("Sent at 9:30 PM: nothing goes out in quiet hours", textsTo(t1).length === 0 && local(new Date(stepFor("q1", "t1").due_at as string)) === "Tue 09:00");
-await odb.advanceOffers(at(addDays(MON, 1), 8, 59));
-check("8:59 AM: still nothing", textsTo(t1).length === 0);
-await odb.advanceOffers(at(addDays(MON, 1), 9));
-check("9:00 AM: rank 1 goes out; rank 2 is due at 9:30", textsTo(t1).length === 1 && local(new Date(stepFor("q1", "t2").due_at as string)) === "Tue 09:30");
+const TWO_AM = at(addDays(MON, 1), 2);
+await sodb.startOffers(asStaff(admin), sess("q1"), TWO_AM);
+check("Offers started at 2:00 AM: rank 1 is texted at 2:00 AM, not held for the morning", textsTo(t1).length === 1 && stepFor("q1", "t1").status === "sent" && stepFor("q1", "t1").sent_at === TWO_AM.toISOString() && textsTo(t1)[0].message.startsWith("Mix Fix shift offer:"));
+check("...rank 2 is due on the daytime clock, 9:30 AM", local(new Date(stepFor("q1", "t2").due_at as string)) === "Tue 09:30");
+await odb.respondToOffer(stepFor("q1", "t1").id as string, asStaff(t1), "accept", new Date(TWO_AM.getTime() + 5 * M));
+check("A request at 2:05 AM texts admins right away", textsTo(admin).some((t) => t.message.startsWith("Shift request:")) && textsTo(mgr).some((t) => t.message.startsWith("Shift request:")));
+const beforeNudge = textsTo(admin).length;
+await odb.advanceOffers(at(addDays(MON, 2), 2)); // the next night, 24 hours on: well past 2 hours, but quiet hours
+check("A reminder due at 2:00 AM is still held: the 2 hour nudge waits for daytime", textsTo(admin).length === beforeNudge && !textsTo(admin).some((t) => t.message.startsWith("Still waiting:")));
+texts.length = 0;
+await odb.releaseHeld(asStaff(admin), stepFor("q1", "t1").id, at(addDays(MON, 2), 2, 10));
+check("Passing at 2:10 AM: the filled text goes right away, and the next offer goes right away too", textsTo(t1).some((t) => t.message === of.REQUEST_PASSED_TEXT) && textsTo(t2).length === 1 && stepFor("q1", "t2").status === "sent", JSON.stringify(texts));
+await odb.respondToOffer(stepFor("q1", "t2").id as string, asStaff(t2), "accept", at(addDays(MON, 2), 2, 15));
+texts.length = 0;
+await odb.confirmHeld(asStaff(admin), stepFor("q1", "t2").id, at(addDays(MON, 2), 2, 20));
+check("Approving at 2:20 AM: the bartender is told right away", textsTo(t2).length === 1 && textsTo(t2)[0].message.startsWith("You got the shift"));
 
 // ===== 11. When nobody takes it =====
 reset([ev("x1e", DAY0)]);
@@ -491,5 +506,100 @@ const d2Row = b2!.markets.find((m) => m.market === "dallas")!.tiers.find((t) => 
 check('Manual always wins, with the reviews shown beside it ("Rank: Developing 2. Reviews suggest: Top.")', d2Row.line === "Rank: Developing 2. Reviews suggest: Top." && pos("d2").tier === "developing");
 const order = await rdb.offerOrder("dallas");
 check("The offer order follows the manual tier, not the reviews", order.order.find((o) => o.staffId === "d2")!.grp === 2);
+
+// ===== 16. Already on an event that day =====
+// "Already on" is any of these on another event that day, in any role:
+// accepted, assigned and not yet answered, or a request waiting for approval.
+const SAME = "Already on an event that day";
+const MORNING = { bar_service_start: "10:00am", bar_service_end: "1:00pm" }; // never overlaps the 6 PM event
+reset([ev("main", DAY0), ev("side", DAY0, MORNING), ev("next", dayN(1))]);
+const asBarback = await adb.assignStaff(sess("side"), "t1", asStaff(admin), "https://plan.test", { role: "bar_back" });
+check("Setup: Tara is a barback on another event that day, not answered yet", asBarback.ok && asg("side", "t1")?.status === "offered" && asg("side", "t1")?.role === "bar_back");
+let sdPlan = await sodb.planFor(sess("main"), asStaff(admin), T0);
+check("Ranked offers skip them, even with times that do not overlap: Top 1 is someone else", sdPlan.order[0]?.staffId === "t2" && !sdPlan.order.some((o) => o.staffId === "t1"), JSON.stringify(sdPlan.order));
+check("The Team tab lists them greyed with the reason", sdPlan.sameDayLines.some((l) => l.staffId === "t1" && l.name === "Tara Top") && !sdPlan.skipped.some((x) => x.name === "Tara Top"));
+const sdPanel = await sodb.offersPanel(asStaff(admin), sess("main"), T0);
+check("The page gets the greyed lines, not the raw tiers behind them", !!sdPanel?.plan && sdPanel.plan.sameDayLines.length === 1 && sdPanel.plan.sameDay.length === 0);
+check("Staff get no Team tab panel at all", (await sodb.offersPanel(asStaff(t2), sess("main"), T0)) === null);
+check("Another day is fine: Tara is first for the next day's event", (await sodb.planFor(sess("next"), asStaff(admin), T0)).order[0]?.staffId === "t1");
+texts.length = 0;
+await sodb.startOffers(asStaff(admin), sess("main"), T0);
+check("Offers start with the next person; Tara is not texted", textsTo(t2).length === 1 && textsTo(t1).length === 0 && stepFor("main", "t1").status === "skipped" && stepFor("main", "t1").skip_reason === SAME);
+const sdView = await odb.runView(asStaff(admin), "main", T0);
+check("The live run shows them greyed with the reason", sdView!.steps.some((x) => x.name === "Tara Top" && x.sameDay && x.label === SAME));
+check("The offer page shows Tara nothing", (await odb.offerForStaff(stepFor("main", "t1").id as string, asStaff(t1), T0)).state === "gone");
+check("...and a request from them is refused", !(await odb.respondToOffer(stepFor("main", "t1").id as string, asStaff(t1), "accept", T0)).ok);
+// The server refuses a request from someone who got on another event that day after the offer went out.
+db.event_assignments.push({ id: "raw-t2", session_id: "side", staff_id: "t2", status: "accepted", role: "bartender" });
+const sdRefused = await odb.respondToOffer(stepFor("main", "t2").id as string, asStaff(t2), "accept", new Date(T0.getTime() + 2 * M));
+check("Requesting while already on an event that day: You are already on an event that day.", !sdRefused.ok && sdRefused.error === "You are already on an event that day." && stepFor("main", "t2").status === "sent", JSON.stringify(sdRefused));
+db.event_assignments = db.event_assignments.filter((a) => a.id !== "raw-t2");
+await odb.respondToOffer(stepFor("main", "t2").id as string, asStaff(t2), "decline", new Date(T0.getTime() + 3 * M));
+// Coming off the other event: eligible again for what is still open.
+texts.length = 0;
+await adb.removeStaff(sess("side"), "t1");
+await odb.advanceOffers(new Date(T0.getTime() + 5 * M));
+check("Taken off the other event, they are offered again while the spot is open", stepFor("main", "t1").status === "sent" && textsTo(t1).some((x) => x.message.startsWith("Mix Fix shift offer:")), JSON.stringify(textsTo(t1)));
+// Declining the other event counts as coming off it too.
+reset([ev("main2", DAY0), ev("side2", DAY0, MORNING)]);
+await adb.assignStaff(sess("side2"), "t1", asStaff(admin), "https://plan.test", { role: "event_helper" });
+await sodb.startOffers(asStaff(admin), sess("main2"), T0);
+check("An event helper that day is skipped too", stepFor("main2", "t1").status === "skipped" && stepFor("main2", "t1").skip_reason === SAME);
+await adb.respondToAssignment("side2", asStaff(t1), "decline", "https://plan.test");
+await odb.advanceOffers(new Date(T0.getTime() + 5 * M));
+check("Declining the other event: offered again", stepFor("main2", "t1").status === "sent");
+
+// Open shifts: not shown, refused, and shown again once they come off.
+reset([ev("open1", DAY0), ev("side3", DAY0, MORNING)]);
+db.event_assignments.push({ id: "eh", session_id: "side3", staff_id: "t1", status: "accepted", role: "event_helper" });
+const posted1 = await sdb.postShift(sess("open1"), asStaff(admin), T0, "now");
+check("A posted open shift is not texted to someone on another event that day", posted1.ok && !db.shift_notices.some((n) => n.staff_id === "t1") && db.shift_notices.some((n) => n.staff_id === "t2"));
+check("...and does not show to them", (await sdb.openShiftsFor(asStaff(t1))).length === 0 && (await sdb.shiftForStaff(posted1.ok ? posted1.postId : "", asStaff(t1))).state === "gone");
+const openReq = await sdb.requestShift(posted1.ok ? posted1.postId : "", asStaff(t1));
+check("The server refuses their request: You are already on an event that day.", !openReq.ok && openReq.error === "You are already on an event that day." && db.shift_requests.length === 0);
+await adb.removeStaff(sess("side3"), "t1");
+check("Off the other event, the open shift shows again and can be requested", (await sdb.openShiftsFor(asStaff(t1))).length === 1 && (await sdb.requestShift(posted1.ok ? posted1.postId : "", asStaff(t1))).ok);
+// A request waiting on an open shift counts as already on: their other offers that day pause.
+reset([ev("open2", DAY0), ev("main3", DAY0, MORNING)]);
+const posted2 = await sdb.postShift(sess("open2"), asStaff(admin), T0, "now");
+await sdb.requestShift(posted2.ok ? posted2.postId : "", asStaff(t1));
+check("A waiting open shift request counts: ranked offers that day skip them", (await sodb.planFor(sess("main3"), asStaff(admin), T0)).sameDayLines.some((l) => l.staffId === "t1"));
+
+// Assigned elsewhere while holding an offer or a waiting request on another event that day.
+reset([ev("hold", DAY0), ev("other2", DAY0, MORNING), ev("later", dayN(1))]);
+await sodb.startOffers(asStaff(admin), sess("hold"), T0);
+await odb.respondToOffer(stepFor("hold", "t1").id as string, asStaff(t1), "accept", new Date(T0.getTime() + 2 * M));
+check("Setup: Tara requested the shift and is waiting for approval", stepFor("hold", "t1").status === "held");
+const warn = await adb.assignStaff(sess("other2"), "t1", asStaff(admin), "https://plan.test");
+check("Hand assigning someone already on an event that day asks first: [First name] is already on [event] that day. Assign anyway?", !warn.ok && warn.status === 428 && warn.error === "Tara is already on Justin Reyes · Birthday that day. Assign anyway?" && !asg("other2", "t1"), JSON.stringify(warn));
+const warnLater = await adb.assignStaff(sess("later"), "t1", asStaff(admin), "https://plan.test");
+check("Another day: no warning", warnLater.ok);
+texts.length = 0;
+const anyway = await adb.assignStaff(sess("other2"), "t1", asStaff(admin), "https://plan.test", { confirmUnavailable: true });
+check("An admin can still assign them anyway", anyway.ok && asg("other2", "t1")?.status === "offered");
+check("Their waiting request on the other event is withdrawn and the spot opens", stepFor("hold", "t1").status === "skipped" && stepFor("hold", "t1").skip_reason === SAME && !db.offer_claims.some((c) => c.staff_id === "t1"));
+check("They get the one filled text, once", textsTo(t1).filter((x) => x.message === "This shift has been filled. Thank you for requesting it.").length === 1);
+await odb.advanceOffers(new Date(T0.getTime() + 31 * M));
+check("Offers continue to the next person (Toby, due 30 minutes in)", stepFor("hold", "t2").status === "sent" && textsTo(t2).length === 1);
+texts.length = 0;
+const toby = await adb.assignStaff(sess("other2"), "t2", asStaff(admin), "https://plan.test", { role: "bar_back" });
+check("Someone holding an offer they never answered is not already on: assigned with no warning", toby.ok);
+await odb.advanceOffers(at(MON, 13, 1));
+check("Their offer is withdrawn without a text, and offers continue", stepFor("hold", "t2").status === "skipped" && !textsTo(t2).some((x) => x.message.includes("filled")) && stepFor("hold", "c1").status === "sent", JSON.stringify(db.offer_steps.map((x) => [x.staff_id, x.status])));
+const tgt = db.shift_requests.length;
+check("Nothing else changed: no stray requests", tgt === 0);
+// An open shift request waiting is closed with the same text.
+reset([ev("open3", DAY0), ev("other3", DAY0, MORNING)]);
+const posted3 = await sdb.postShift(sess("open3"), asStaff(admin), T0, "now");
+await sdb.requestShift(posted3.ok ? posted3.postId : "", asStaff(t2));
+texts.length = 0;
+await adb.assignStaff(sess("other3"), "t2", asStaff(admin), "https://plan.test", { confirmUnavailable: true });
+check("A waiting open shift request is closed when they are put on another event that day, with the filled text", db.shift_requests.find((r) => r.staff_id === "t2")?.status === "not_chosen" && textsTo(t2).some((x) => x.message === "This shift has been filled. Thank you for requesting it."));
+
+// Privacy: the reason is for admins only; nothing staff get names it, the order, or anyone else.
+const sdStaffTexts = texts.filter((x) => ![admin, mgr].some((p) => p.phone === x.phone)).map((x) => x.message);
+check("No text to staff names the reason, the order, or anyone else", sdStaffTexts.every((m) => !m.includes(SAME) && !of.ORDER_WORDS.test(m)));
+const sdPanelSrc = (await import("node:fs")).readFileSync(new URL("../app/team/admin/e/[id]/offers-panel.tsx", import.meta.url), "utf8");
+check("The greyed lines live on the admin Team tab only", sdPanelSrc.includes("Already on an event that day") && sdPanelSrc.includes("opacity-60"));
 
 done("offers");

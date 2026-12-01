@@ -17,7 +17,7 @@ export const SHORT_ALERT_DAYS = 5; // admins hear once when a posted shift is st
 export const URGENT_HOURS = 48; // a handoff inside 48 hours of the event is marked URGENT
 export const MIN_REASON = 3;
 export const BATCH_WINDOW_MIN = 10; // new shift texts to one market within 10 minutes go out as one text
-export const QUIET_START_HOUR = 21; // no new shift texts from 9:00 PM
+export const QUIET_START_HOUR = 21; // quiet hours, for reminders and nudges (never shift offers or posts): from 9:00 PM
 export const QUIET_END_HOUR = 8; // until 8:00 AM, in the market's time zone
 
 export type PostKind = "open" | "cover";
@@ -197,7 +197,7 @@ export function teammateError(o: { teammate: (StaffMember & { markets?: unknown 
   return null;
 }
 
-// ----- New shift texts: batching and quiet hours -----
+// ----- Quiet hours (reminders and nudges) and new shift text batching -----
 
 function localHour(at: Date, tz: string): number {
   return Number(new Intl.DateTimeFormat("en-US", { timeZone: tz, hour: "numeric", hourCycle: "h23" }).format(at)) % 24;
@@ -223,11 +223,11 @@ export function sendableAt(at: Date, tz: string): Date {
 /**
  * When a new shift text is held until. A single "Post shift" waits 10 minutes
  * so more shifts posted to the market go out as one text; "Post all
- * unstaffed" is already a batch and goes right away. Either way, never in
- * quiet hours.
+ * unstaffed" is already a batch and goes right away. Any hour: new shift
+ * texts are never held for quiet hours (a last minute booking cannot wait).
  */
-export function noticeSendAfter(now: Date, tz: string, mode: "hold" | "now"): Date {
-  return sendableAt(mode === "hold" ? new Date(now.getTime() + BATCH_WINDOW_MIN * 60_000) : now, tz);
+export function noticeSendAfter(now: Date, mode: "hold" | "now"): Date {
+  return mode === "hold" ? new Date(now.getTime() + BATCH_WINDOW_MIN * 60_000) : now;
 }
 
 /** "3 new Mix Fix shifts posted in Austin. See them and request: <link>". */

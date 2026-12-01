@@ -111,7 +111,7 @@ export default function OffersPanel({ sessionId, data }: { sessionId: string; da
               const l = run.lines[i];
               const when = s.status === "planned" ? (l.due ? `Planned ${l.due}` : "") : [l.sent && `Offered ${l.sent}`, l.responded && `Answered ${l.responded}`].filter(Boolean).join(" · ");
               return (
-                <li key={s.id} className="py-2 flex flex-wrap items-center gap-2">
+                <li key={s.id} className={`py-2 flex flex-wrap items-center gap-2 ${s.sameDay ? "opacity-60" : ""}`}>
                   <span className="text-xs text-[#A39585] w-24 shrink-0">{s.self ? "You" : `${s.group} ${s.rank}`}</span>
                   <span className="text-[15px] text-[#2C2420] flex-1 min-w-[8rem]">{s.name}</span>
                   <span className={`rounded-full px-2 py-0.5 text-xs ${TONE[s.status] ?? ""}`}>{s.label}</span>
@@ -166,6 +166,17 @@ export default function OffersPanel({ sessionId, data }: { sessionId: string; da
                 {busy === "start" ? "Sending..." : "Send offers"}
               </button>
             </>
+          )}
+          {data.plan.sameDayLines.length > 0 && (
+            <ul className="divide-y divide-[#DDD5CC] opacity-60" aria-label="Already on an event that day">
+              {data.plan.sameDayLines.map((o) => (
+                <li key={o.staffId} className="py-1.5 flex flex-wrap items-center gap-2 text-[#A39585]">
+                  <span className="text-xs w-24 shrink-0">{o.group ? `${o.group} ${o.rank}` : "You"}</span>
+                  <span className="text-[15px] flex-1">{o.name}</span>
+                  <span className="text-xs">Already on an event that day</span>
+                </li>
+              ))}
+            </ul>
           )}
           {data.plan.skipped.length > 0 && (
             <div>

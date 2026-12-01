@@ -49,7 +49,7 @@ export async function GET(request: Request) {
     sendClockOutReminders(now),
     sendLateSetupAlerts(now),
     sendShortShiftAlerts(now),
-    deliverShiftNotices(now), // held new shift texts: batched, and sent at 8:00 AM after quiet hours
+    deliverShiftNotices(now), // new shift texts: batched for 10 minutes, sent at any hour
     deliverAnnouncements(now), // announcement texts held for quiet hours
     deliverChatNotices(now), // team chat texts held by the 5 minute batch
     sendCloseoutReminders(now), // one wrap up text 30 minutes after clock out, never in quiet hours
@@ -70,7 +70,7 @@ export async function GET(request: Request) {
   const out = {
     marketsSet: result(markets[0]),
     offersStarted: result(offerStarts[0]),
-    offerTexts: result(offerTexts[0]), // ranked shift offers: daytime only (9 AM to 8 PM in the market), plus the one "nobody took it" text
+    offerTexts: result(offerTexts[0]), // ranked shift offers: sent at any hour once due, plus the one "nobody took it" text (not in quiet hours)
     clockOutReminders: result(reminders),
     lateSetupAlerts: result(alerts),
     shortShiftAlerts: result(short),

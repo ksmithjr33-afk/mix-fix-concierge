@@ -226,9 +226,10 @@ check("Held at night, sent at 8:00 AM the next morning", shifts.sendableAt(ct("2
 check("Held after midnight, sent at 8:00 AM the same morning", shifts.sendableAt(ct("2026-12-02", 2), CT).getTime() === ct("2026-12-02", 8).getTime());
 check("8:00 AM is local: Pacific morning for Los Angeles", shifts.sendableAt(pt("2026-12-01", 23), PT).getTime() === pt("2026-12-02", 8).getTime());
 check("Across the spring clock change, still 8:00 AM", shifts.sendableAt(ct("2027-03-13", 22), CT).getTime() === ct("2027-03-14", 8).getTime());
-check("A single post waits 10 minutes", shifts.noticeSendAfter(ct("2026-12-01", 12), CT, "hold").getTime() === ct("2026-12-01", 12, 10).getTime());
-check("A post at 8:55 PM would land in quiet hours, so it waits for 8:00 AM", shifts.noticeSendAfter(ct("2026-12-01", 20, 55), CT, "hold").getTime() === ct("2026-12-02", 8).getTime());
-check("Post all is due right away", shifts.noticeSendAfter(ct("2026-12-01", 12), CT, "now").getTime() === ct("2026-12-01", 12).getTime());
+check("A single post waits 10 minutes", shifts.noticeSendAfter(ct("2026-12-01", 12), "hold").getTime() === ct("2026-12-01", 12, 10).getTime());
+check("A post at 8:55 PM goes at 9:05 PM: new shift texts are never held for quiet hours", shifts.noticeSendAfter(ct("2026-12-01", 20, 55), "hold").getTime() === ct("2026-12-01", 21, 5).getTime());
+check("A post at 2:00 AM is due at 2:10 AM", shifts.noticeSendAfter(ct("2026-12-02", 2), "hold").getTime() === ct("2026-12-02", 2, 10).getTime());
+check("Post all is due right away", shifts.noticeSendAfter(ct("2026-12-01", 12), "now").getTime() === ct("2026-12-01", 12).getTime());
 check("The batch text wording", shifts.batchText({ count: 3, market: "Austin", link: "https://plan.test/team/events?tab=open" }) === "3 new Mix Fix shifts posted in Austin. See them and request: https://plan.test/team/events?tab=open");
 
 // ----- Posting: one shift, held 10 minutes, then the detailed text -----
@@ -239,14 +240,14 @@ const BATCH2 = `2 new Mix Fix shifts posted in Austin. See them and request: ${O
 reset();
 const noMarket = await shiftsDb.postShift(session("s1"), admin, NOON);
 check("Posting works the market out first", noMarket.ok && db.sessions[0].team_market === "austin", JSON.stringify(noMarket));
-check("Posting queues a text for every active bartender in the market", noMarket.ok && noMarket.plan.queued === 3 && db.shift_notices.map((n) => n.staff_id).sort().join() === "b1,b2,b5", JSON.stringify(db.shift_notices));
+check("Posting queues a text for every active bartender in the market who is free that day", noMarket.ok && noMarket.plan.queued === 2 && db.shift_notices.map((n) => n.staff_id).sort().join() === "b1,b5", JSON.stringify(db.shift_notices));
+check("Someone already on another event that day (b2, on s2) is not queued", !db.shift_notices.some((n) => n.staff_id === "b2"));
 check("Nothing is sent at the moment of posting", texts.length === 0, JSON.stringify(texts));
 check("The texts are due 10 minutes after posting", db.shift_notices.every((n) => n.send_after === plus(NOON, 10).toISOString() && n.status === "pending"));
-check("The admin is told who gets a text and when", noMarket.ok && noMarket.message === "Posted. 3 bartenders get a text within 10 minutes, together with any other shifts you post to Austin.", noMarket.ok ? noMarket.message : "");
+check("The admin is told who gets a text and when", noMarket.ok && noMarket.message === "Posted. 2 bartenders get a text within 10 minutes, together with any other shifts you post to Austin.", noMarket.ok ? noMarket.message : "");
 check("Not sent before the 10 minutes are up", (await shiftsDb.deliverShiftNotices(plus(NOON, 9))) === 0 && texts.length === 0);
 const sentCount = await shiftsDb.deliverShiftNotices(plus(NOON, 10));
-const notified = textsTo(b1).length + textsTo(b2).length;
-check("After 10 minutes each bartender in the market gets one text", sentCount === 3 && notified === 2 && textsTo(b5).length === 1, JSON.stringify(texts));
+check("After 10 minutes each bartender queued gets one text", sentCount === 2 && textsTo(b1).length === 1 && textsTo(b2).length === 0 && textsTo(b5).length === 1, JSON.stringify(texts));
 check("Bartenders in other markets, inactive staff, and admins are not texted", textsTo(b3).length === 0 && textsTo(b4).length === 0 && textsTo(admin).length === 0);
 const postMsg = textsTo(b1)[0]?.message ?? "";
 const postId = (db.shift_posts[0]?.id as string) ?? "";
@@ -257,18 +258,19 @@ check(
 );
 check("The shift text has no client details", noClientData(postMsg));
 check("Sent texts are marked sent, batch of 1", db.shift_notices.every((n) => n.status === "sent" && n.batch_size === 1 && n.sent_at === plus(NOON, 10).toISOString()));
-check("The cron running again sends nothing twice", (await shiftsDb.deliverShiftNotices(plus(NOON, 25))) === 0 && texts.length === 3);
+check("The cron running again sends nothing twice", (await shiftsDb.deliverShiftNotices(plus(NOON, 25))) === 0 && texts.length === 2);
 check("A second post is refused", !(await shiftsDb.postShift(session("s1"), admin, NOON)).ok && db.shift_posts.length === 1);
-check("A second post queues nothing more", db.shift_notices.length === 3);
+check("A second post queues nothing more", db.shift_notices.length === 2);
 
 // ----- Batching: several shifts to one market within 10 minutes -----
 reset();
 await shiftsDb.postShift(session("s1"), admin, NOON);
 await shiftsDb.postShift(session("s3"), admin, plus(NOON, 4));
 await shiftsDb.deliverShiftNotices(plus(NOON, 10));
-check("Two shifts posted 4 minutes apart: one text each", textsTo(b1).length === 1 && textsTo(b5).length === 1 && textsTo(b2).length === 1, JSON.stringify(texts));
+await shiftsDb.deliverShiftNotices(plus(NOON, 14));
+check("Two shifts posted 4 minutes apart: one text each (b2 only hears about the day they are free)", textsTo(b1).length === 1 && textsTo(b5).length === 1 && textsTo(b2).length === 1 && textsTo(b2)[0].message.startsWith(`New Mix Fix shift: ${time.shortDate(day4)}`), JSON.stringify(texts));
 check("The batch text names the count and the market, and links to Open shifts", textsTo(b1)[0]?.message === BATCH2, textsTo(b1)[0]?.message);
-check("Batched rows are all marked sent with the batch size", db.shift_notices.every((n) => n.status === "sent" && n.batch_size === 2));
+check("Batched rows are all marked sent with the batch size", db.shift_notices.filter((n) => n.staff_id !== "b2").every((n) => n.status === "sent" && n.batch_size === 2));
 check("The batch text has no client details", noClientData(BATCH2));
 reset();
 await shiftsDb.postShift(session("s1"), admin, NOON);
@@ -279,8 +281,9 @@ check("A shift posted after the first text went out waits its own 10 minutes", t
 await shiftsDb.deliverShiftNotices(plus(NOON, 22));
 check("Then goes out as its own detailed text", textsTo(b1).length === 2 && textsTo(b1)[1].message.startsWith(`New Mix Fix shift: ${time.shortDate(day4)}, Austin`), JSON.stringify(textsTo(b1)));
 
-// Different markets go out separately.
+// Different markets go out separately. (b2 is free that day here.)
 reset();
+db.event_assignments = [];
 db.sessions.push(event("s8", day10, "1 Main St, Dallas, TX"));
 await shiftsDb.postShift(session("s1"), admin, NOON);
 await shiftsDb.postShift(session("s8"), admin, plus(NOON, 2));
@@ -296,6 +299,7 @@ await shiftsDb.postShift(session("s1"), admin, NOON);
 await shiftsDb.postShift(session("s3"), admin, plus(NOON, 1));
 await shiftsDb.unpostShift(db.shift_posts.find((p) => p.session_id === "s3")!.id as string, admin);
 await shiftsDb.deliverShiftNotices(plus(NOON, 10));
+await shiftsDb.deliverShiftNotices(plus(NOON, 11));
 check("An unposted shift is skipped: the other one goes out as the detailed text", textsTo(b1).length === 1 && textsTo(b1)[0].message.startsWith(`New Mix Fix shift: ${time.shortDate(day10)}`), JSON.stringify(textsTo(b1)));
 check("Its rows are marked skipped", db.shift_notices.filter((n) => n.post_id === db.shift_posts.find((p) => p.session_id === "s3")!.id).every((n) => n.status === "skipped"));
 reset();
@@ -310,61 +314,42 @@ await shiftsDb.postShift(session("s1"), admin, NOON);
 await asgDb.assignStaff(session("s1"), "b1", admin, "https://plan.test");
 texts.length = 0;
 await shiftsDb.deliverShiftNotices(plus(NOON, 10));
-check("Someone put on the event in the meantime is not texted about it; the others are", textsTo(b1).length === 0 && textsTo(b2).length === 1 && textsTo(b5).length === 1);
+check("Someone put on the event in the meantime is not texted about it; the others are", textsTo(b1).length === 0 && textsTo(b2).length === 0 && textsTo(b5).length === 1);
 reset();
 await shiftsDb.postShift(session("s1"), admin, NOON);
 db.staff.find((x) => x.id === "b5")!.active = false;
 await shiftsDb.deliverShiftNotices(plus(NOON, 10));
 check("Someone deactivated in the meantime is not texted", textsTo(b5).length === 0 && textsTo(b1).length === 1);
 
-// ----- Quiet hours -----
+// ----- Any hour: new shift texts are never held for quiet hours -----
 const TEN_PM = ct(today, 22);
 const tomorrow = addDays(today, 1);
+const TWO_AM = ct(tomorrow, 2);
 reset();
 const late = await shiftsDb.postShift(session("s1"), admin, TEN_PM);
-check("A post at 10:00 PM Central is held for 8:00 AM", late.ok && late.plan.quiet && db.shift_notices.every((n) => n.send_after === ct(tomorrow, 8).toISOString()), JSON.stringify(db.shift_notices));
-check("The admin is told it goes out at 8:00 AM", late.ok && late.message === "Posted. It is quiet hours in Austin, so 3 bartenders get a text at 8:00 AM.", late.ok ? late.message : "");
-await shiftsDb.deliverShiftNotices(plus(TEN_PM, 15));
-await shiftsDb.deliverShiftNotices(ct(tomorrow, 3));
-await shiftsDb.deliverShiftNotices(ct(tomorrow, 7, 59));
-check("Nothing goes out overnight", texts.length === 0);
-await shiftsDb.postShift(session("s3"), admin, ct(tomorrow, 1));
-await shiftsDb.deliverShiftNotices(ct(tomorrow, 8));
-check("At 8:00 AM the held shifts go out, batched", textsTo(b1).length === 1 && textsTo(b1)[0].message === BATCH2 && textsTo(b5).length === 1, JSON.stringify(texts));
+check("A post at 10:00 PM Central is due 10 minutes later, not held for the morning", late.ok && db.shift_notices.length === 2 && db.shift_notices.every((n) => n.send_after === plus(TEN_PM, 10).toISOString()), JSON.stringify(db.shift_notices));
+check("The admin is told it goes within 10 minutes, with no quiet hours wording", late.ok && late.message === "Posted. 2 bartenders get a text within 10 minutes, together with any other shifts you post to Austin.", late.ok ? late.message : "");
+await shiftsDb.deliverShiftNotices(plus(TEN_PM, 10));
+check("It goes out at 10:10 PM", textsTo(b1).length === 1 && textsTo(b5).length === 1, JSON.stringify(texts));
 reset();
-await shiftsDb.postShift(session("s1"), admin, ct(today, 20, 55));
-check("A post at 8:55 PM is held for the morning, not sent at 9:05 PM", db.shift_notices.every((n) => n.send_after === ct(tomorrow, 8).toISOString()));
-// A row due before quiet hours, still pending when they start, waits too.
-reset();
-await shiftsDb.postShift(session("s1"), admin, ct(today, 20, 40));
-await shiftsDb.deliverShiftNotices(ct(today, 21, 5));
-check("A text due at 8:50 PM but not run until 9:05 PM waits for 8:00 AM", texts.length === 0 && db.shift_notices.every((n) => n.status === "pending"));
-await shiftsDb.deliverShiftNotices(ct(tomorrow, 8, 15));
-check("And goes out in the morning", textsTo(b1).length === 1);
-// Overnight, a held shift that gets unposted is skipped.
+await shiftsDb.postShift(session("s3"), admin, TWO_AM);
+await shiftsDb.deliverShiftNotices(plus(TWO_AM, 10));
+check("A post at 2:00 AM is texted at 2:10 AM", textsTo(b1).length === 1 && textsTo(b2).length === 1 && textsTo(b5).length === 1, JSON.stringify(texts));
+// Unposted before its 10 minutes are up: never texted.
 reset();
 await shiftsDb.postShift(session("s1"), admin, TEN_PM);
 await shiftsDb.unpostShift(db.shift_posts[0].id as string, admin);
-await shiftsDb.deliverShiftNotices(ct(tomorrow, 8));
-check("A shift unposted overnight is never texted", texts.length === 0 && db.shift_notices.every((n) => n.status === "skipped"));
-// Los Angeles keeps its own clock.
+await shiftsDb.deliverShiftNotices(plus(TEN_PM, 10));
+check("A shift unposted before its text went is never texted", texts.length === 0 && db.shift_notices.every((n) => n.status === "skipped"));
+// Los Angeles: 7:00 AM Pacific, still right away.
 reset();
 const b6 = { id: "b6", name: "Avery Kim", phone: "+13105550116", role: "bartender" as const, active: true, markets: ["los_angeles"] };
 db.staff.push({ ...b6 });
 db.sessions.push({ ...event("la2", day10, "1 Ocean Ave, Santa Monica, CA"), team_market: "los_angeles", team_market_source: "admin", team_market_address: "1 Ocean Ave, Santa Monica, CA" });
-const laPost = await shiftsDb.postShift(session("la2"), admin, TEN_PM);
-check("10:00 PM Central is 8:00 PM in Los Angeles: not quiet there", laPost.ok && !laPost.plan.quiet && db.shift_notices[0]?.send_after === plus(TEN_PM, 10).toISOString(), JSON.stringify(laPost));
-await shiftsDb.deliverShiftNotices(plus(TEN_PM, 10));
-check("The Los Angeles bartender is texted at 8:10 PM Pacific", textsTo(b6).length === 1);
-reset();
-db.staff.push({ ...b6 });
-db.sessions.push({ ...event("la2", day10, "1 Ocean Ave, Santa Monica, CA"), team_market: "los_angeles", team_market_source: "admin", team_market_address: "1 Ocean Ave, Santa Monica, CA" });
 await shiftsDb.postShift(session("la2"), admin, ct(tomorrow, 9)); // 7:00 AM Pacific
-check("9:00 AM Central is 7:00 AM Pacific: held for 8:00 AM Pacific", db.shift_notices[0]?.send_after === pt(tomorrow, 8).toISOString());
-await shiftsDb.deliverShiftNotices(ct(tomorrow, 9, 30));
-check("Not sent at 7:30 AM Pacific", textsTo(b6).length === 0);
-await shiftsDb.deliverShiftNotices(pt(tomorrow, 8));
-check("Sent at 8:00 AM Pacific", textsTo(b6).length === 1);
+check("7:00 AM Pacific: due 10 minutes later, not held for 8:00 AM", db.shift_notices[0]?.send_after === plus(ct(tomorrow, 9), 10).toISOString());
+await shiftsDb.deliverShiftNotices(plus(ct(tomorrow, 9), 10));
+check("The Los Angeles bartender is texted at 7:10 AM Pacific", textsTo(b6).length === 1);
 
 // Urgent cover posts ignore quiet hours; others wait.
 reset();
@@ -375,16 +360,16 @@ check("And the urgent admin alert goes too", textsTo(admin).length === 1 && text
 reset();
 db.event_assignments.push({ id: "h1", session_id: "s1", staff_id: "b1", status: "accepted" });
 await shiftsDb.startHandoff(session("s1"), b1, { mode: "market", reason: "Family thing" }, TEN_PM);
-check("A cover post 10 days out at 10:00 PM is held for 8:00 AM", textsTo(b5).length === 0 && db.shift_notices.length === 2 && db.shift_notices.every((n) => n.send_after === ct(tomorrow, 8).toISOString()), JSON.stringify(db.shift_notices));
+check("A cover post 10 days out at 10:00 PM is due 10 minutes later, not held for the morning (b2, on s2 that day, is left out)", textsTo(b5).length === 0 && db.shift_notices.length === 1 && db.shift_notices[0].staff_id === "b5" && db.shift_notices[0].send_after === plus(TEN_PM, 10).toISOString(), JSON.stringify(db.shift_notices));
 check("The giver is never queued for their own cover post", !db.shift_notices.some((n) => n.staff_id === "b1"));
-await shiftsDb.deliverShiftNotices(ct(tomorrow, 8));
-check("At 8:00 AM it goes out as cover needed", textsTo(b5).length === 1 && textsTo(b5)[0].message.startsWith("Mix Fix shift, cover needed:"));
+await shiftsDb.deliverShiftNotices(plus(TEN_PM, 10));
+check("At 10:10 PM it goes out as cover needed", textsTo(b5).length === 1 && textsTo(b5)[0].message.startsWith("Mix Fix shift, cover needed:"));
 reset();
 db.event_assignments.push({ id: "h1", session_id: "s1", staff_id: "b1", status: "accepted" });
 await shiftsDb.startHandoff(session("s1"), b1, { mode: "market", reason: "Family thing" }, TEN_PM);
 await shiftsDb.cancelHandoff(db.shift_handoffs[0].id as string, b1);
 await shiftsDb.deliverShiftNotices(ct(tomorrow, 8));
-check("A cover post cancelled overnight is never texted", textsTo(b5).length === 0 && db.shift_notices.every((n) => n.status === "skipped"));
+check("A cover post cancelled before its text went is never texted", textsTo(b5).length === 0 && db.shift_notices.every((n) => n.status === "skipped"));
 
 // Texts about a bartender's own shift go right away, quiet hours or not.
 reset();
@@ -397,13 +382,13 @@ check("An approval texts the bartender right away, even with new shift texts hel
 await asgDb.assignStaff(session("s1"), "b3", admin, "https://plan.test");
 check("Filled texts go right away too", textsTo(b5).some((t) => /has been filled/.test(t.message)));
 await shiftsDb.deliverShiftNotices(ct(tomorrow, 8));
-check("The held new shift text for a filled shift is skipped in the morning", textsTo(b2).length === 0 && db.shift_notices.every((n) => n.status === "skipped"));
+check("The queued new shift text for a filled shift is skipped", textsTo(b2).length === 0 && db.shift_notices.every((n) => n.status === "skipped"));
 
 // The claim step: two cron runs at once send once.
 reset();
 await shiftsDb.postShift(session("s1"), admin, NOON);
 const [ra, rb] = await Promise.all([shiftsDb.deliverShiftNotices(plus(NOON, 10)), shiftsDb.deliverShiftNotices(plus(NOON, 10))]);
-check("Two deliveries at once never double send", ra + rb === 3 && textsTo(b1).length === 1 && textsTo(b5).length === 1, `${ra} ${rb} ${JSON.stringify(texts)}`);
+check("Two deliveries at once never double send", ra + rb === 2 && textsTo(b1).length === 1 && textsTo(b5).length === 1, `${ra} ${rb} ${JSON.stringify(texts)}`);
 
 // A failed text never blocks the post.
 reset();
@@ -444,14 +429,13 @@ check("Post all posts every unstaffed upcoming event", all.posted === 3 && poste
 check("Post all skips past, hidden, and fully staffed events, and counts events with no market", all.noMarket === 1 && !postedIds.includes("s5") && !postedIds.includes("s6") && !postedIds.includes("s3"));
 check("Post all texts right away, one text per bartender per market", textsTo(b1).length === 1 && textsTo(b5).length === 1 && textsTo(b2).length === 1, JSON.stringify(texts));
 check("Post all: 3 shifts for someone free for all of them", textsTo(b1)[0]?.message === `3 new Mix Fix shifts posted in Austin. See them and request: ${OPEN_LINK}`, textsTo(b1)[0]?.message);
-check("Post all: a bartender already on one event hears about the other two", textsTo(b2)[0]?.message === BATCH2, textsTo(b2)[0]?.message);
+check("Post all: someone on another event that day hears only about the other day", textsTo(b2)[0]?.message.startsWith(`New Mix Fix shift: ${time.shortDate(day1)}`), textsTo(b2)[0]?.message);
 check("Post all reports texts sent and none held at noon", all.texted === 3 && all.held === 0, JSON.stringify(all));
 check("Post all again posts nothing new", (await shiftsDb.postAllUnstaffed(admin, null, plus(NOON, 1))).posted === 0 && texts.length === 3);
 reset();
 const allLate = await shiftsDb.postAllUnstaffed(admin, null, TEN_PM);
-check("Post all at 10:00 PM sends nothing and holds one text per bartender", texts.length === 0 && allLate.texted === 0 && allLate.held === 3, JSON.stringify(allLate));
-await shiftsDb.deliverShiftNotices(ct(tomorrow, 8));
-check("Post all's held texts go out at 8:00 AM, batched", textsTo(b1).length === 1 && textsTo(b1)[0].message === `4 new Mix Fix shifts posted in Austin. See them and request: ${OPEN_LINK}`, JSON.stringify(textsTo(b1)));
+check("Post all at 10:00 PM texts right away and holds nothing", texts.length === 3 && allLate.texted === 3 && allLate.held === 0, JSON.stringify(allLate));
+check("Post all's texts at 10:00 PM are batched", textsTo(b1).length === 1 && textsTo(b1)[0].message === `4 new Mix Fix shifts posted in Austin. See them and request: ${OPEN_LINK}`, JSON.stringify(textsTo(b1)));
 reset();
 db.sessions.push(event("s8", day10, "1 Main St, Houston, TX"));
 const onlyHouston = await shiftsDb.postAllUnstaffed(admin, "houston", NOON);
@@ -470,15 +454,21 @@ check("The shift shows date, times, city, type, guests, package, and bartenders"
 check("The shift never shows the client name, event name, street address, contact details, or pricing", noClientData(JSON.stringify(list1)), JSON.stringify(list1));
 check("A shift detail outside your markets is not shown", (await shiftsDb.shiftForStaff(pid, b3)).state === "gone");
 check("An inactive bartender sees nothing", (await shiftsDb.openShiftsFor(b4)).length === 0 && (await shiftsDb.shiftForStaff(pid, b4)).state === "gone");
-const b2view = await shiftsDb.shiftForStaff(pid, b2);
-check("The detail says when they already have an event that day, and that it overlaps", b2view.state === "open" && b2view.item.sameDay.length === 1 && b2view.item.sameDay[0].overlaps, JSON.stringify(b2view));
+// b2 works s2 the same day: the open shift does not show to them, and a request is refused.
+check("Someone already on another event that day does not see the open shift", (await shiftsDb.openShiftsFor(b2)).length === 0 && (await shiftsDb.shiftForStaff(pid, b2)).state === "gone");
 check("No other event that day for someone free", (await shiftsDb.shiftForStaff(pid, b1)).state === "open" && ((await shiftsDb.shiftForStaff(pid, b1)) as { item: { sameDay: unknown[] } }).item.sameDay.length === 0);
 check("Requesting outside your markets is refused", !(await shiftsDb.requestShift(pid, b3)).ok && db.shift_requests.length === 0);
 const r1 = await shiftsDb.requestShift(pid, b1);
 check("A bartender requests the shift", r1.ok && !r1.overlap && db.shift_requests.length === 1 && db.shift_requests[0].status === "requested");
 check("The first request texts admins with alerts on", textsTo(admin).length === 1 && textsTo(quietAdmin).length === 0 && textsTo(admin)[0].message.startsWith("Jordan requested the open shift for") && textsTo(admin)[0].message.endsWith("https://plan.test/team/admin/e/s1"), JSON.stringify(texts));
 const r2 = await shiftsDb.requestShift(pid, b2);
-check("An overlapping request is allowed, with a warning", r2.ok && r2.overlap);
+check("The server refuses their request: You are already on an event that day.", !r2.ok && r2.error === "You are already on an event that day." && !db.shift_requests.some((r) => r.staff_id === "b2"), JSON.stringify(r2));
+// Off the other event, they can see and request it again.
+await asgDb.removeStaff(session("s2"), "b2");
+const b2back = await shiftsDb.shiftForStaff(pid, b2);
+check("Taken off the other event, they see the open shift again", b2back.state === "open" && b2back.item.sameDay.length === 0 && (await shiftsDb.openShiftsFor(b2)).length === 1, JSON.stringify(b2back));
+const r2b = await shiftsDb.requestShift(pid, b2);
+check("And can request it", r2b.ok && !r2b.overlap);
 check("Only the first request texts admins", textsTo(admin).length === 1);
 check("A request can be withdrawn", (await shiftsDb.withdrawRequest(pid, b2)).ok && db.shift_requests.find((r) => r.staff_id === "b2")?.status === "withdrawn");
 check("Withdrawn twice is refused", !(await shiftsDb.withdrawRequest(pid, b2)).ok);
@@ -488,7 +478,7 @@ await shiftsDb.requestShift(pid, b5);
 // ----- Choosing -----
 const panel = await shiftsDb.postPanel(session("s1"));
 check("The admin sees everyone who asked, in order", panel.requesters.map((r) => r.staffId).join() === "b1,b2,b5" && panel.spotsOpen === 2, JSON.stringify(panel.requesters));
-check("With their other events that day", panel.requesters.find((r) => r.staffId === "b2")?.sameDay.length === 1);
+check("Nobody who asked shows another event that day", panel.requesters.every((r) => r.sameDay.length === 0));
 db.sessions.push(event("past1", addDays(today, -20), "1 Old St, Austin, TX"));
 db.event_assignments.push({ id: "p1", session_id: "past1", staff_id: "b1", status: "accepted" });
 check("And how many events they have worked", (await shiftsDb.postPanel(session("s1"))).requesters.find((r) => r.staffId === "b1")?.eventsWorked === 1);

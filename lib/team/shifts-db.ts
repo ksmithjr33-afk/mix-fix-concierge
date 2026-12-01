@@ -18,7 +18,7 @@ import { claimNotice, hasPunches, siteOrigin } from "@/lib/team/clock-db";
 import { hiddenEventIds, isHidden } from "@/lib/team/hidden";
 import { sendStaffText } from "@/lib/team/sms";
 import { ensureMarket, staffMarkets } from "@/lib/team/markets-db";
-import { eventData, marketLabel, marketTz, sessionMarket, staffMarketsOf, type Market } from "@/lib/team/markets";
+import { eventData, marketLabel, sessionMarket, staffMarketsOf, type Market } from "@/lib/team/markets";
 import { staffingCounts, type AssignmentStatus } from "@/lib/team/assignments";
 import { eventDayOf, isUnavailable, unavailableOn } from "@/lib/team/availability-db";
 import { NEEDS_CONFIRM, unavailableConfirm } from "@/lib/team/availability";
@@ -29,7 +29,6 @@ import {
   ACTIVE_HANDOFF,
   batchText,
   canSeePost,
-  inQuietHours,
   noticeSendAfter,
   filledText,
   firstRequestText,
@@ -60,7 +59,8 @@ import {
   type ShiftSummary,
 } from "@/lib/team/shifts";
 import { isAdminRole } from "@/lib/team/roles";
-import { liveRun } from "@/lib/team/offers-db";
+import { liveRun, releaseSameDayHolds } from "@/lib/team/offers-db";
+import { SAME_DAY_ERROR, sameDayOn } from "@/lib/team/same-day-db";
 
 export const OFFERS_RUNNING = "Shift offers are running for this event. Stop them on the Team tab first, then post the shift.";
 
@@ -156,14 +156,16 @@ async function textAdmins(message: string): Promise<number> {
 
 /**
  * Active bartenders in the post's market, except anyone already on the event
- * (and whoever is handing it off), and anyone who marked the event's day
- * unavailable.
+ * (and whoever is handing it off), anyone who marked the event's day
+ * unavailable, and anyone already on another event that day.
  */
 async function marketBartenders(post: PostRow, session: SessionRow, exclude: Set<string>): Promise<StaffFull[]> {
   const { data } = await supabase.from("staff").select("*").eq("active", true).eq("role", "bartender");
   const onEvent = new Set((await assignmentsOf(session.id)).filter((a) => a.status !== "declined").map((a) => a.staff_id));
   const away = await unavailableOn(eventDayOf(session));
-  return ((data as StaffFull[]) ?? []).filter((s) => staffMarketsOf(s).includes(post.market) && !onEvent.has(s.id) && !exclude.has(s.id) && !away.has(s.id));
+  const candidates = ((data as StaffFull[]) ?? []).filter((s) => staffMarketsOf(s).includes(post.market) && !onEvent.has(s.id) && !exclude.has(s.id) && !away.has(s.id));
+  const busy = await sameDayOn(eventDayOf(session), session.id, candidates.map((s) => s.id));
+  return candidates.filter((s) => !busy.has(s.id));
 }
 
 /** The admin confirm step: an action on someone who marked the event's day unavailable needs confirmUnavailable. */
@@ -181,6 +183,9 @@ async function unavailableGuard(person: { id: string; name: string }, session: S
 export async function confirmProblems(person: { id: string; name: string }, session: SessionRow, verb: "Assign" | "Approve"): Promise<string | null> {
   const day = eventDayOf(session);
   const parts: string[] = [];
+  // Already working another event that day (any role, or a request waiting there): allowed, after a confirm.
+  const other = (await sameDayOn(day, session.id, [person.id])).get(person.id);
+  if (other) parts.push(`${firstName(person.name) || "They"} is already on ${other.title} that day.`);
   if (day && (await isUnavailable(person.id, day))) parts.push(unavailableConfirm({ name: firstName(person.name), day, verb }).replace(/ \w+ anyway\?$/, ""));
   const cert = await certConfirmProblem(person, sessionMarket(session));
   if (cert) parts.push(cert);
@@ -190,27 +195,25 @@ export async function confirmProblems(person: { id: string; name: string }, sess
 export interface NoticePlan {
   queued: number; // bartenders who will get a text about this shift
   sent: number; // of those, texted right away
-  sendAt: string | null; // when the held texts go out, ISO
-  quiet: boolean; // held for quiet hours
+  sendAt: string | null; // when the batched texts go out, ISO
 }
 
 /**
- * New shift texts. An urgent cover post texts the market right away, quiet
- * hours or not. Everything else is queued in shift_notices: held 10 minutes
- * after a single post so more shifts to the market go out as one text
- * ("hold"), or due now for "Post all unstaffed" ("now"), and never sent from
- * 9:00 PM to 8:00 AM in the market's time zone. The cron delivers them.
+ * New shift texts, at any hour: posted shifts are never held for quiet hours.
+ * An urgent cover post texts the market right away. Everything else is queued
+ * in shift_notices: held 10 minutes after a single post so more shifts to the
+ * market go out as one text ("hold"), or due now for "Post all unstaffed" and
+ * "Select" ("now"). The cron delivers them.
  */
 async function notifyMarket(post: PostRow, session: SessionRow, exclude: Set<string>, now: Date, mode: "hold" | "now" | "urgent"): Promise<NoticePlan> {
   const people = await marketBartenders(post, session, exclude);
-  if (people.length === 0) return { queued: 0, sent: 0, sendAt: null, quiet: false };
+  if (people.length === 0) return { queued: 0, sent: 0, sendAt: null };
   if (mode === "urgent") {
     const message = postText(shiftSummary(session, post, 1), shiftLink(post.id));
     const sent = await Promise.all(people.map((s) => sendStaffText(s.phone, s.name, message)));
-    return { queued: people.length, sent: sent.filter(Boolean).length, sendAt: now.toISOString(), quiet: false };
+    return { queued: people.length, sent: sent.filter(Boolean).length, sendAt: now.toISOString() };
   }
-  const tz = marketTz(post.market);
-  const sendAfter = noticeSendAfter(now, tz, mode);
+  const sendAfter = noticeSendAfter(now, mode);
   const { error } = await supabase.from("shift_notices").upsert(
     people.map((p) => ({ post_id: post.id, staff_id: p.id, market: post.market, created_at: now.toISOString(), send_after: sendAfter.toISOString(), status: "pending" })),
     { onConflict: "post_id,staff_id", ignoreDuplicates: true }
@@ -220,9 +223,9 @@ async function notifyMarket(post: PostRow, session: SessionRow, exclude: Set<str
     console.error("[team] queueing shift texts failed, sending now:", error.message);
     const message = postText(shiftSummary(session, post, post.kind === "cover" ? 1 : await spotsOpen(session)), shiftLink(post.id));
     const sent = await Promise.all(people.map((s) => sendStaffText(s.phone, s.name, message)));
-    return { queued: people.length, sent: sent.filter(Boolean).length, sendAt: now.toISOString(), quiet: false };
+    return { queued: people.length, sent: sent.filter(Boolean).length, sendAt: now.toISOString() };
   }
-  return { queued: people.length, sent: 0, sendAt: sendAfter.toISOString(), quiet: inQuietHours(now, tz) || inQuietHours(new Date(now.getTime() + 10 * 60_000), tz) };
+  return { queued: people.length, sent: 0, sendAt: sendAfter.toISOString() };
 }
 
 interface NoticeRow {
@@ -238,9 +241,10 @@ interface NoticeRow {
  * Send the held new shift texts that are due: one text per bartender per
  * market. A single shift gets the detailed text; several get "<n> new Mix Fix
  * shifts posted in <market>". Shifts filled or unposted in the meantime, or
- * that the bartender can no longer take, are skipped. Nothing goes out in
- * quiet hours. Each row is claimed before sending, so a text is never sent
- * twice. Returns how many texts went out.
+ * that the bartender can no longer take (on it, off that day, already on
+ * another event that day), are skipped. Any hour: never held for quiet hours.
+ * Each row is claimed before sending, so a text is never sent twice. Returns
+ * how many texts went out.
  */
 export async function deliverShiftNotices(now: Date = new Date(), only: { markets?: Market[] } = {}): Promise<number> {
   let q = supabase.from("shift_notices").select("id, post_id, staff_id, market, send_after, status").eq("status", "pending");
@@ -274,9 +278,8 @@ export async function deliverShiftNotices(now: Date = new Date(), only: { market
   let texts = 0;
   for (const rows of groups.values()) {
     const market = rows[0].market;
-    // Due once the earliest text in the batch is due, and never in quiet hours.
+    // Due once the earliest text in the batch is due, at any hour.
     if (Math.min(...rows.map((r) => new Date(r.send_after).getTime())) > now.getTime()) continue;
-    if (inQuietHours(now, marketTz(market))) continue;
     const { data: claimed } = await supabase
       .from("shift_notices")
       .update({ status: "sending" })
@@ -302,6 +305,7 @@ export async function deliverShiftNotices(now: Date = new Date(), only: { market
         info.spots > 0 &&
         !info.onEvent.has(n.staff_id) &&
         !(await isUnavailable(n.staff_id, eventDayOf(info.session))) &&
+        !(await sameDayOn(eventDayOf(info.session), info.session.id, [n.staff_id])).has(n.staff_id) &&
         (info.post.kind === "open" || (info.handoff?.status === "open" && info.handoff.from_staff_id !== n.staff_id));
       if (ok) good.push({ n, info });
       else skip.push(n.id);
@@ -345,14 +349,10 @@ async function closePost(post: PostRow, session: SessionRow, status: "filled" | 
 // ----- Posting -----
 
 /** Post an event's unfilled spots to its market and text every active bartender there. */
-/** "Posted. 4 bartenders get a text within 10 minutes." */
+/** "Posted. 4 bartenders get a text within 10 minutes." At any hour. */
 export function postedMessage(plan: NoticePlan, market: Market | null): string {
   if (plan.queued === 0) return "Posted. Nobody else in this market is free to text.";
   const who = `${plan.queued} ${plan.queued === 1 ? "bartender gets" : "bartenders get"} a text`;
-  if (plan.quiet && plan.sendAt) {
-    const at = new Intl.DateTimeFormat("en-US", { timeZone: marketTz(market), hour: "numeric", minute: "2-digit" }).format(new Date(plan.sendAt)).replace(/[  ]/g, " ");
-    return `Posted. It is quiet hours in ${marketLabel(market)}, so ${who} at ${at}.`;
-  }
   return `Posted. ${who} within 10 minutes, together with any other shifts you post to ${marketLabel(market)}.`;
 }
 
@@ -534,16 +534,19 @@ async function sameDayEvents(staffId: string, shift: ShiftSummary): Promise<Same
 
 /**
  * Whether this staff member may see and request the post. Posted to one of
- * their markets, a visible upcoming event, not already on it, and not their
- * own handoff.
+ * their markets, a visible upcoming event, not already on it, not off that
+ * day, not already on another event that day, and not their own handoff.
+ * `sameDay: "allow"` leaves the last check to the caller (requestShift says why).
  */
-async function visiblePost(post: PostRow, staff: StaffFull): Promise<{ session: SessionRow; spots: number } | null> {
+async function visiblePost(post: PostRow, staff: StaffFull, opts: { sameDay?: "allow" } = {}): Promise<{ session: SessionRow; spots: number } | null> {
   const markets = await staffMarkets(staff.id);
   if (!canSeePost({ ...staff, markets }, post)) return null;
   const session = await getTeamSession(post.session_id);
   if (!session || (await isHidden(session.id)) || isPast(session)) return null;
   // Someone who marked the day unavailable does not see the shift.
   if (await isUnavailable(staff.id, eventDayOf(session))) return null;
+  // Nor does anyone already on another event that day (any role, or a request waiting there).
+  if (opts.sameDay !== "allow" && (await sameDayOn(eventDayOf(session), session.id, [staff.id])).has(staff.id)) return null;
   const mine = (await assignmentsOf(session.id)).find((a) => a.staff_id === staff.id);
   if (mine && mine.status !== "declined") return null;
   let spots = 1;
@@ -598,8 +601,9 @@ export async function shiftForStaff(postId: string, staff: StaffMember): Promise
 /** Ask for a shift. Allowed with a warning when it overlaps another event they are on. Admins hear about the first request. */
 export async function requestShift(postId: string, staff: StaffMember): Promise<Result<{ overlap: boolean; certWarning: string | null }>> {
   const post = await postById(postId);
-  const v = post ? await visiblePost(post, staff) : null;
+  const v = post ? await visiblePost(post, staff, { sameDay: "allow" }) : null;
   if (!post || !v) return fail("This shift is no longer open.", 404);
+  if ((await sameDayOn(eventDayOf(v.session), v.session.id, [staff.id])).has(staff.id)) return fail(SAME_DAY_ERROR);
   const gate = await requestGate(staff.id, post.market);
   if (gate.blocked && gate.standing) return fail(blockText(gate.standing, marketLabel(post.market)), 403);
   const now = new Date().toISOString();
@@ -765,6 +769,7 @@ export async function approveRequest(admin: StaffMember, postId: string, staffId
   await lockMileage(session.id, staffId);
   await sendStaffText(person.phone, person.name, gotShiftText({ date: facts(session).date, link: eventLink(session.id) }));
   if ((await spotsOpen(session)) <= 0) await closePost(post, session, "filled", admin.id, "filled");
+  await releaseSameDayHolds(session.id, staffId);
   return { ok: true };
 }
 
@@ -1002,6 +1007,7 @@ async function completeHandoff(h: HandoffRow, replacementId: string, admin: Staf
   const from = await staffById(h.from_staff_id);
   if (from) await sendStaffText(from.phone, from.name, releasedText({ from: from.name, date: f.date }));
   await sendStaffText(replacement.phone, replacement.name, gotShiftText({ date: f.date, link: eventLink(session.id) }));
+  await releaseSameDayHolds(session.id, replacementId);
   return { ok: true };
 }
 

@@ -11,6 +11,12 @@
 // (offerForStaff, respondToOffer) never return a group, a place, the order, or
 // who else was offered.
 //
+// Offer texts go out at any hour (never held for quiet hours); the 2 hour
+// nudge to admins and the "nobody took it" text still wait for daytime.
+// Someone already on another event that day is skipped (status "skipped",
+// reason SAME_DAY_REASON) and their step comes back to "planned" the moment
+// they come off it, so they are offered again while a spot is still open.
+//
 // Everything here loads before the migration runs: a missing table reads as
 // "no offers" and never breaks posting, assigning, or the cron.
 
@@ -32,10 +38,12 @@ import { claimNotice } from "@/lib/team/clock-db";
 import { eventSchedule, isWeddingEvent, shortDate, todayIn } from "@/lib/team/time";
 import { gotShiftText, inQuietHours, overlaps, shiftSummary, workWindow, type ShiftSummary } from "@/lib/team/shifts";
 import { isAdminRole, isFullAdmin } from "@/lib/team/roles";
+import { SAME_DAY_ERROR, sameDayOn } from "@/lib/team/same-day-db";
 import { bartendersFix, bookedBartenders } from "@/lib/team/staffing-fix";
 import {
   GROUP_LABEL,
   OFFER_DEFAULTS,
+  SAME_DAY_REASON,
   SETTINGS_KEY,
   REQUEST_PASSED_TEXT,
   REQUEST_RED_MIN,
@@ -262,13 +270,15 @@ export async function onEventIds(sessionId: string): Promise<Set<string>> {
 
 /**
  * Who cannot take this event, and why: on it already, a date marked off, on
- * another event at an overlapping time, and (only while certifications are
- * enforced) no valid certification for the market.
+ * another event that day (any role, or a request waiting there), on another
+ * event at an overlapping time, and (only while certifications are enforced)
+ * no valid certification for the market.
  */
 export async function busyFor(session: SessionRow, staffIds: string[], now: Date = now0()): Promise<Busy> {
   const day = eventDayOf(session);
   const market = sessionMarket(session);
-  const [unavailable, onEvent, enforced] = await Promise.all([datesOffOn(day), onEventIds(session.id), certsEnforced()]);
+  const [unavailable, onEvent, enforced, others] = await Promise.all([datesOffOn(day), onEventIds(session.id), certsEnforced(), sameDayOn(day, session.id, staffIds)]);
+  const sameDay = new Set(others.keys());
   const overlapping = new Set<string>();
   if (day && staffIds.length) {
     const mine = workWindow(eventData(session));
@@ -285,14 +295,14 @@ export async function busyFor(session: SessionRow, staffIds: string[], now: Date
     }
   }
   const certIssue = enforced && staffIds.length ? await certIssues(staffIds, market, now) : {};
-  return { unavailable, onEvent, overlapping, certIssue };
+  return { unavailable, onEvent, sameDay, overlapping, certIssue };
 }
 
 // ----- Creating a run (called by the order side once it has planned it) -----
 
 export async function createRun(
   session: SessionRow,
-  o: { spots: number; teamApproved: boolean; by: StaffMember | null; how: "admin" | "automatic"; planned: Planned[]; now: Date }
+  o: { spots: number; teamApproved: boolean; by: StaffMember | null; how: "admin" | "automatic"; planned: Planned[]; now: Date; sameDay?: { staffId: string; grp: Group; rank: number }[] }
 ): Promise<Result<{ run: RunRow }>> {
   const market = sessionMarket(session);
   if (!market) return fail("Set the event's market first.");
@@ -313,8 +323,8 @@ export async function createRun(
     .single();
   if (error || !data) return fail(/duplicate|unique/i.test(error?.message ?? "") ? "Offers are already running for this event." : "Could not start offers. Try again.", error ? 409 : 500);
   const run = data as RunRow;
-  const { error: stepErr } = await supabase.from("offer_steps").insert(
-    o.planned.map((p) => ({
+  const stepRows: Record<string, unknown>[] = [
+    ...o.planned.map((p) => ({
       run_id: run.id,
       staff_id: p.staffId,
       grp: p.grp,
@@ -322,8 +332,21 @@ export async function createRun(
       due_at: p.dueAt.toISOString(),
       due_wide_at: p.dueWideAt?.toISOString() ?? null,
       status: "planned",
-    }))
-  );
+    })),
+    // Already on an event that day: in the run but skipped, so they are offered once they come off it.
+    ...(o.sameDay ?? []).map((p) => ({
+      run_id: run.id,
+      staff_id: p.staffId,
+      grp: p.grp,
+      rank: p.rank,
+      due_at: o.now.toISOString(),
+      due_wide_at: null,
+      status: "skipped",
+      skip_reason: SAME_DAY_REASON,
+      skipped_by_name: "Automatic",
+    })),
+  ];
+  const { error: stepErr } = await supabase.from("offer_steps").insert(stepRows);
   if (stepErr) {
     await supabase.from("offer_runs").delete().eq("id", run.id);
     return fail("Could not start offers. Try again.", 500);
@@ -415,8 +438,16 @@ export async function advanceRun(run: RunRow, now: Date = now0()): Promise<numbe
   const claims = await claimsOf(run.id);
   const open = openSpots(run, claims.length);
   let sent = 0;
+  // Skipped only for being on another event that day: back in line once they come off it.
+  const parked = steps.filter((s) => s.status === "skipped" && s.skip_reason === SAME_DAY_REASON);
+  if (parked.length) {
+    const still = await sameDayOn(eventDayOf(session), session.id, parked.map((s) => s.staff_id));
+    const back = parked.filter((s) => !still.has(s.staff_id));
+    for (const s of back) await updateStep(s.id, { status: "planned", skip_reason: null, skipped_by_name: null });
+    if (back.length) steps = await stepsOf(run.id);
+  }
   if (run.status === "running" && open > 0) {
-    const due = steps.filter((s) => sendNow(s, open, now, tz));
+    const due = steps.filter((s) => sendNow(s, open, now));
     if (due.length) {
       const people = await staffByIds(due.map((s) => s.staff_id));
       const busy = await busyFor(session, due.map((s) => s.staff_id), now);
@@ -541,6 +572,7 @@ export async function respondToOffer(stepId: string, staff: StaffMember, respons
 
   const busy = await busyFor(session, [staff.id], now);
   if (busy.onEvent.has(staff.id)) return fail("You are already on this event.");
+  if (busy.sameDay.has(staff.id)) return fail(SAME_DAY_ERROR);
   if (busy.overlapping.has(staff.id)) return fail("You are on another event at that time, so you cannot take this one. Text us at 469 754 8512 if that is wrong.");
 
   const settings = await offerSettings();
@@ -674,6 +706,7 @@ export async function confirmHeld(admin: StaffMember, stepId: unknown, now: Date
   await updateStep(h.step.id, { status: "accepted", skipped_by_name: firstName(admin.name) || admin.name });
   await assignAccepted(h.run, h.session, h.person, now, h.step.requested_rate_cents ?? null, admin.id);
   await finishIfFilled(h.run, h.session, now);
+  await releaseSameDayHolds(h.session.id, h.person.id, now);
   return { ok: true };
 }
 
@@ -708,6 +741,59 @@ export async function handAssigned(sessionId: string, staffId: string, now: Date
   }
 }
 
+// ----- Someone was just put on an event: their holds elsewhere that day end -----
+
+/**
+ * Called after someone is put on an event (hand assigned in any role, a
+ * request approved, a handoff moved to them). Any ranked offer they hold or
+ * request waiting on a different event that same day is withdrawn and offers
+ * there carry on to the next person; a waiting request on a posted open shift
+ * is closed. Only someone who had a request waiting is texted, with the one
+ * neutral "This shift has been filled" text. Never throws.
+ */
+export async function releaseSameDayHolds(sessionId: string, staffId: string, now: Date = now0()): Promise<void> {
+  try {
+    const session = await getTeamSession(sessionId);
+    const day = session ? eventDayOf(session) : null;
+    if (!day) return;
+    const sameDayEvent = new Map<string, boolean>();
+    const isSameDay = async (otherId: string) => {
+      if (otherId === sessionId) return false;
+      if (!sameDayEvent.has(otherId)) {
+        const s = await getTeamSession(otherId);
+        sameDayEvent.set(otherId, !!s && eventDayOf(s) === day);
+      }
+      return sameDayEvent.get(otherId)!;
+    };
+    let texted = false;
+    const person = (await staffByIds([staffId])).get(staffId);
+
+    // Ranked offers: an offer sent and not answered, or a request held for approval.
+    const held = (await rows<StepRow>(supabase.from("offer_steps").select("*").eq("staff_id", staffId).in("status", ["sent", "held"]))).rows;
+    for (const step of held) {
+      const run = await runById(step.run_id);
+      if (!run || !LIVE.includes(run.status) || !(await isSameDay(run.session_id))) continue;
+      if (step.status === "held") {
+        await supabase.from("offer_claims").delete().eq("run_id", run.id).eq("staff_id", staffId);
+        if (person && !texted) texted = await sendStaffText(person.phone, person.name, REQUEST_PASSED_TEXT);
+      }
+      await updateStep(step.id, { status: "skipped", skip_reason: SAME_DAY_REASON, skipped_by_name: "Automatic", responded_at: step.responded_at ?? now.toISOString() });
+      if (run.status === "running") await advanceRun(run, now);
+    }
+
+    // Posted open shifts (and cover posts): a request waiting for approval.
+    const reqs = (await rows<{ post_id: string }>(supabase.from("shift_requests").select("post_id, status").eq("staff_id", staffId).eq("status", "requested"))).rows;
+    for (const r of reqs) {
+      const post = (await rows<{ id: string; session_id: string; status: string }>(supabase.from("shift_posts").select("id, session_id, status").eq("id", r.post_id))).rows[0];
+      if (!post || post.status !== "posted" || !(await isSameDay(post.session_id))) continue;
+      await supabase.from("shift_requests").update({ status: "not_chosen", updated_at: now.toISOString() }).eq("post_id", post.id).eq("staff_id", staffId).eq("status", "requested");
+      if (person && !texted) texted = await sendStaffText(person.phone, person.name, REQUEST_PASSED_TEXT);
+    }
+  } catch (err) {
+    console.error("[offers] releasing same day holds failed:", err instanceof Error ? err.message : String(err));
+  }
+}
+
 // ----- The Team tab view (admins and managers) -----
 
 export interface StepView {
@@ -723,6 +809,7 @@ export interface StepView {
   respondedAt: string | null;
   note: string;
   waitingRed: boolean; // a request waiting more than 4 daytime hours
+  sameDay: boolean; // skipped for now: already on an event that day (greyed)
 }
 
 export interface RunView {
@@ -747,6 +834,7 @@ export async function runView(viewer: StaffMember, sessionId: string, now: Date 
     .map((s) => {
       const self = s.staff_id === viewer.id;
       const late = s.status === "closed" && !!s.responded_at;
+      const sameDay = s.status === "skipped" && s.skip_reason === SAME_DAY_REASON;
       return {
         id: s.id,
         name: people.get(s.staff_id)?.name ?? "Former staff",
@@ -754,15 +842,16 @@ export async function runView(viewer: StaffMember, sessionId: string, now: Date 
         rank: self ? null : s.rank,
         self,
         status: s.status,
-        label: late ? "Answered after it filled" : STEP_LABEL[s.status],
+        label: late ? "Answered after it filled" : sameDay ? SAME_DAY_REASON : STEP_LABEL[s.status],
         dueAt: s.status === "planned" ? s.due_at : null,
         sentAt: s.sent_at,
         respondedAt: s.responded_at,
-        note: s.skip_reason ?? "",
+        note: sameDay ? "" : (s.skip_reason ?? ""),
         waitingRed: s.status === "held" && !!s.responded_at && daytimeBetween(new Date(s.responded_at), now, tz) > REQUEST_RED_MIN,
+        sameDay,
       };
     });
-  const n = LIVE.includes(run.status) && run.status === "running" ? nextUp(steps, open, tz, now) : null;
+  const n = LIVE.includes(run.status) && run.status === "running" ? nextUp(steps, open, now) : null;
   return {
     run,
     open,

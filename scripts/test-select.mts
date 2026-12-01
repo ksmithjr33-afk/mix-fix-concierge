@@ -29,7 +29,8 @@ function reset() {
     event("au1", day10, "500 Congress Ave, Austin, TX", { event_name: "Austin One" }, { team_market: "austin", team_market_source: "auto" }),
     event("au2", addDays(today, 12), "1 Main St, Austin, TX", { event_name: "Austin Two" }, { team_market: "austin", team_market_source: "auto" }),
     event("da1", day10, "1 Elm St, Dallas, TX", { event_name: "Dallas One" }, { team_market: "dallas", team_market_source: "auto" }),
-    event("full", day10, "2 Elm St, Dallas, TX", { event_name: "Full One" }, { team_market: "dallas", team_market_source: "auto" }),
+    // A different day from the shifts posted below, so the people on it are free for those (lib/team/same-day-db.ts).
+    event("full", addDays(today, 11), "2 Elm St, Dallas, TX", { event_name: "Full One" }, { team_market: "dallas", team_market_source: "auto" }),
     event("posted", day10, "3 Elm St, Dallas, TX", { event_name: "Posted One" }, { team_market: "dallas", team_market_source: "auto" }),
     event("hid", day10, "4 Elm St, Dallas, TX", { event_name: "Hidden One" }, { team_market: "dallas", team_market_source: "auto" }),
     event("nomk", day10, "9 Far Rd, Oklahoma City, OK", { event_name: "Far One" }, { team_market: null, team_market_source: "none", team_market_address: "9 Far Rd, Oklahoma City, OK" }),
@@ -106,13 +107,12 @@ check("Result line: posted, texts, skipped with why", msg.startsWith("Posted 3 s
 check("Result line never carries client contact details (admins see the client's full name)", !/justin@example|972\D*555/.test(msg) && msg.includes("Justin Reyes · Birthday, Full One (fully staffed)"));
 check("Posting the same selection again posts nothing", await (async () => { const again = await shiftsDb.postSelected(admin, ["au1", "da1"], NOON); return again.ok && again.posted === 0 && again.skipped.every((s) => s.reason === "already posted") && texts.length === 4; })());
 
-// ----- Quiet hours -----
+// ----- Any hour: posted shifts are never held for quiet hours -----
 reset();
 const late = await shiftsDb.postSelected(admin, ["au1", "da1"], TEN_PM);
-check("At 10:00 PM nothing is sent and the texts are held", late.ok && late.posted === 2 && texts.length === 0 && late.texted === 0 && late.held === 4, JSON.stringify(late));
-check("The result line says held for quiet hours", late.ok && shifts.selectedMessage(late).includes("4 held for quiet hours, sent at 8:00 AM."));
-await shiftsDb.deliverShiftNotices(time.zonedInstant(addDays(today, 1), 8 * 60, CT));
-check("Held texts go out at 8:00 AM, one per bartender per market", textsTo(b1).length === 1 && textsTo(b2).length === 2 && textsTo(b3).length === 1);
+check("At 10:00 PM the texts go right away, nothing held", late.ok && late.posted === 2 && texts.length === 4 && late.texted === 4 && late.held === 0, JSON.stringify(late));
+check("The result line has no quiet hours wording", late.ok && !/quiet hours|8:00 AM/.test(shifts.selectedMessage(late)));
+check("One text per bartender per market", textsTo(b1).length === 1 && textsTo(b2).length === 2 && textsTo(b3).length === 1);
 
 // ----- Guard rails -----
 reset();

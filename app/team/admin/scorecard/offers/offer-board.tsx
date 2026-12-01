@@ -316,7 +316,7 @@ function Settings({ board, canEdit }: { board: Board; canEdit: boolean }) {
   return (
     <section className={card} aria-label="Offer settings">
       <h2 className="font-heading text-base font-bold text-[#2C2420]">Offer settings</h2>
-      <p className="text-sm text-[#6B5D52] mb-2">Only daytime counts: 9 AM to 8 PM in the event&apos;s market. No offer goes out in quiet hours.</p>
+      <p className="text-sm text-[#6B5D52] mb-2">Only daytime counts toward the head start and the window: 9 AM to 8 PM in the event&apos;s market. The offer texts themselves go out at any hour.</p>
       <div className="grid gap-2 sm:grid-cols-3">
         <label className="text-sm text-[#6B5D52]">
           Head start between ranks (daytime minutes)
