@@ -305,7 +305,7 @@ check("The bartender tab is Supplies", sup.SUPPLIES_TAB === "Supplies" && tabsSr
 check("The page is headed Supplies for this event", sup.SUPPLIES_TITLE === "Supplies for this event" && tabsSrc.includes("{SUPPLIES_TITLE}"));
 check("The manager Day of label is Supplies check", sup.SUPPLIES_PROGRESS === "Supplies check" && !dayOf.includes('label="Shopping list"'));
 check("Text to staff calls it the supplies list", sup.suppliesTextLine(["Added Ice"]).startsWith("Supplies list:") && src("lib/team/cert-config.ts").includes("supplies list") && !/shopping list/i.test(src("lib/team/cert-config.ts")));
-check("The manager Shopping list tab and the Client list keep their names", src("lib/team/manager-tabs.ts").includes('["order", "Shopping list"]') && src("lib/team/manager-tabs.ts").includes('["client", "Client list"]'));
+check("The manager Shopping list tab keeps its name; the Client list tab is now Client", src("lib/team/manager-tabs.ts").includes('["order", "Shopping list"]') && src("lib/team/manager-tabs.ts").includes('["client", "Client"]'));
 check("The database keeps its names: checks are still saved to the shopping list", src("app/api/team/checks/route.ts").includes('list !== "shopping"') && src("lib/team/events.ts").includes('checkRows(staff.id, session.id, "shopping")'));
 check("The SQL adds the new columns and table without renaming anything", (() => {
   const sql = src("supabase/migrations/20261128_supplies_photos_wrapup.sql");

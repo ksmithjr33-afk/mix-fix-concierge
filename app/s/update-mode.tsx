@@ -50,9 +50,11 @@ export default function UpdateMode({
   initialAsks = null,
   home = null,
   badge = null,
+  tipJar = "",
 }: {
   home?: HomeData | null; // the countdown, bar team, payment, agreement, requests and list timing (lib/event-home-db.ts)
   badge?: React.ReactNode; // the surprise label, under the title
+  tipJar?: string; // "Tip jar: Allowed" (lib/tip-jar.ts), in Your day
   initialAsks?: Asks | null; // the client's own questions: finish the drink menu, the extra drink
   cups?: boolean; // custom cups promised on an older Full Bar booking (sessions.package_extras)
   noBarback?: boolean; // a barback was never part of this booking (sessions.package_extras.barback_not_booked)
@@ -365,6 +367,7 @@ export default function UpdateMode({
 
         {/* 4. Your day. */}
         <YourDay
+          tipJar={tipJar}
           lines={dayLines(eventData)}
           address={String(eventData.event_address ?? "").trim()}
           contact={[eventData.day_of_contact_name, eventData.day_of_contact_phone].map((v) => String(v ?? "").trim()).filter((v) => v && v !== "null").join(", ")}

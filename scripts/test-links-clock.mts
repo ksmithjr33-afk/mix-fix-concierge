@@ -53,7 +53,7 @@ check("The event page has the event details anchor", src("app/s/update-mode.tsx"
 
 const page = src("app/team/admin/e/[id]/page.tsx");
 const card = src("app/team/admin/e/[id]/client-links-card.tsx");
-check("The Details tab shows the Client links card with Copy and Open", page.includes("<ClientLinksCard") && card.includes("Client links") && card.includes("<CopyButton") && card.includes(">\n          Open\n"));
+check("The Client tab shows the Client links card with Copy and Open", page.slice(page.indexOf("    client: "), page.indexOf("    dayof: ")).includes("<ClientLinksCard") && card.includes("Client links") && card.includes("<CopyButton") && card.includes(">\n          Open\n"));
 check("The card is fed only by clientLinks with the signed in admin", page.includes("clientLinks(session, me)") && page.includes("{links && !planning && ("));
 check("The manager view checks admin before anything", page.indexOf("await requireAdmin(") > 0 && page.indexOf("await requireAdmin(") < page.indexOf("clientLinks(session, me)"));
 const importsOf = (p: string) => [...src(p).matchAll(/from "([^"]+)"/g)].map((m) => m[1]);
@@ -68,7 +68,7 @@ check("Clocked out shows when", label.clockStatus({ clockIn: "2026-11-14T22:32:0
 check("Nobody punched: Not clocked in", label.clockStatus({ clockIn: null, clockOut: null }, "America/Chicago", now) === "Not clocked in");
 check("Los Angeles events use Pacific time", label.clockStatus({ clockIn: "2026-11-14T22:32:00Z", clockOut: null }, "America/Los_Angeles", now) === "Clocked in since 2:32 PM");
 const details = page.slice(page.indexOf("    details: "), page.indexOf("    team: "));
-check("The clock status is the first thing on the Details tab", details.indexOf("<ClockStatus") > 0 && details.includes("rows={clockRows}") && details.indexOf("<ClockStatus") < details.indexOf("<MenuPickupPanel") && details.indexOf("<ClockStatus") < details.indexOf("<EditableDetails") && details.indexOf("<ClockStatus") < details.indexOf("<ClientLinksCard"));
+check("The clock status is the first thing on the Details tab", details.indexOf("<ClockStatus") > 0 && details.includes("rows={clockRows}") && details.indexOf("<ClockStatus") < details.indexOf("<MenuPickupPanel") && details.indexOf("<ClockStatus") < details.indexOf("<EditableDetails") && !details.slice(0, details.indexOf("    pickups: ")).includes("<ClientLinksCard"));
 const dayof = page.slice(page.indexOf("    dayof: "), page.indexOf("    chat: "));
 check("The full punch list stays on Day of", dayof.includes("<TimePunches people={people} timeZone={v.timeZone} />") && !details.includes("<TimePunches"));
 const dayOfSrc = src("app/team/admin/e/[id]/day-of.tsx");

@@ -1,4 +1,4 @@
-// Admin actions on the Client list tab of the manager view: Approve or Decline
+// Admin actions on the Client tab of the manager view: Approve or Decline
 // a client change request made inside six days (a drink change, or a change to
 // their shopping list), and Review and send the first list of an event with a
 // custom recipe. Approve applies the request through the normal update path,

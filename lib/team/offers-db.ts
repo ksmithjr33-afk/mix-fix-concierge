@@ -486,7 +486,7 @@ export async function advanceRun(run: RunRow, now: Date = now0()): Promise<numbe
           continue;
         }
         await updateStep(s.id, { status: "sent", sent_at: now.toISOString() });
-        if (await sendStaffText(p!.phone, p!.name, offerText({ shortDate: sum.shortDate || "date to be confirmed", city: sum.city, arrive: sum.arrival || "time to be confirmed", service: serviceWords(sum), link: offerLink(s.id) }))) sent++;
+        if (await sendStaffText(p!.phone, p!.name, offerText({ shortDate: sum.shortDate || "date to be confirmed", city: sum.city, arrive: sum.arrival || "time to be confirmed", service: serviceWords(sum), tipJar: sum.tipJar, link: offerLink(s.id) }))) sent++;
       }
       steps = await stepsOf(run.id);
     }

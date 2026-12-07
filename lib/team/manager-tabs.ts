@@ -10,7 +10,8 @@ export const MANAGER_TABS = [
   ["team", "Team"],
   ["pickups", "Pickups"],
   ["order", "Shopping list"],
-  ["client", "Client list"],
+  // Was "Client list": the key is still "client", so every old ?tab=client link lands here.
+  ["client", "Client"],
   ["dayof", "Day of"],
   ["receipts", "Receipts"],
   ["chat", "Chat"],
@@ -24,13 +25,23 @@ export function isManagerTab(v: unknown): v is ManagerTab {
   return MANAGER_TABS.some(([k]) => k === v) || v === BUSINESS_TAB[0];
 }
 
+/** Old spellings of a tab in links people may still have (the Client tab was the Client list tab). */
+const TAB_ALIASES: Record<string, ManagerTab> = { client_list: "client", "client-list": "client", clientlist: "client" };
+
+/** The tab a link asks for, with old spellings mapped to today's tab. */
+export function tabFromQuery(v: unknown): unknown {
+  const k = typeof v === "string" ? v.trim().toLowerCase() : v;
+  return typeof k === "string" && k in TAB_ALIASES ? TAB_ALIASES[k] : v;
+}
+
 /** The tabs one person sees, in order. */
 export function managerTabsFor(role: unknown): readonly (readonly [ManagerTab, string])[] {
   return isFullAdmin(role) ? [...MANAGER_TABS, BUSINESS_TAB] : MANAGER_TABS;
 }
 
 /** The tab to build: Business asked for by anyone but an admin falls back to Details. */
-export function allowedTab(role: unknown, asked: unknown): ManagerTab {
+export function allowedTab(role: unknown, askedRaw: unknown): ManagerTab {
+  const asked = tabFromQuery(askedRaw);
   if (!isManagerTab(asked)) return "details";
   if (asked === BUSINESS_TAB[0] && !isFullAdmin(role)) return "details";
   return asked;
@@ -49,5 +60,6 @@ export function managerHref(sessionId: string, tab?: ManagerTab): string {
  */
 export function eventLanding(staff: { role: string }, sessionId: string, query: { tab?: unknown; as?: unknown }): string | null {
   if (!isAdminRole(staff.role) || query.as === "bartender") return null;
-  return managerHref(sessionId, isManagerTab(query.tab) ? query.tab : undefined);
+  const tab = tabFromQuery(query.tab);
+  return managerHref(sessionId, isManagerTab(tab) ? tab : undefined);
 }

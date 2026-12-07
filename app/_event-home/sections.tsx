@@ -5,6 +5,7 @@
 // may see is decided before it gets here (lib/event-home-db.ts). Every line
 // speaks to the reader.
 
+import { TIP_JAR_RULE } from "@/lib/tip-jar";
 import { HELP_LINE, TEAM_LATER, type DayLine, type PaymentView, type PendingRequest, type TeamMember, type TodoItem } from "@/lib/event-home";
 
 export function HomeCard({ title, id, children, action = null }: { title: string; id?: string; children: React.ReactNode; action?: React.ReactNode }) {
@@ -57,8 +58,9 @@ export function Checklist({ items, renderAction }: { items: TodoItem[]; renderAc
   );
 }
 
-export function YourDay({ lines, address = "", contact = "" }: { lines: DayLine[]; address?: string; contact?: string }) {
-  if (lines.length === 0 && !address) return null;
+/** tipJar: "Tip jar: Allowed" (lib/tip-jar.ts), the same line on the client's page and the planner's page. */
+export function YourDay({ lines, address = "", contact = "", tipJar = "" }: { lines: DayLine[]; address?: string; contact?: string; tipJar?: string }) {
+  if (lines.length === 0 && !address && !tipJar) return null;
   return (
     <HomeCard title="Your day" id="your-day">
       <dl className="space-y-1.5" data-your-day>
@@ -80,8 +82,23 @@ export function YourDay({ lines, address = "", contact = "" }: { lines: DayLine[
             <dd className="text-[#2C2420] break-words">{contact}</dd>
           </div>
         )}
+        {tipJar && <TipJarRow line={tipJar} />}
       </dl>
     </HomeCard>
+  );
+}
+
+/** "Tip jar: Allowed" as a row, with the one rule under it. Never a suggested amount. */
+export function TipJarRow({ line }: { line: string }) {
+  const value = line.replace(/^Tip jar:\s*/, "");
+  return (
+    <div className="text-[15px]" data-tip-jar>
+      <div className="flex flex-wrap justify-between gap-x-3">
+        <dt className="text-[#6B5D52]">Tip jar</dt>
+        <dd className="text-[#2C2420] font-medium">{value}</dd>
+      </div>
+      {value === "Allowed" && <p className="text-sm text-[#6B5D52]">{TIP_JAR_RULE}</p>}
+    </div>
   );
 }
 

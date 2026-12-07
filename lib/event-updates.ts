@@ -1,6 +1,7 @@
 // Database side of update mode: record the intake submission as version 1 and
 // apply post submission changes as versioned event_updates rows.
 
+import { tipJarAnswer } from "@/lib/tip-jar";
 import { supabase } from "@/lib/supabase";
 import { isServiceFeeBartenderOnlyBooking, withPricingModel } from "@/lib/bartender-only";
 import {
@@ -329,7 +330,11 @@ function prepareUpdate(
   options: { managerRequest?: string | null; now?: Date; ignoreCutoff?: boolean; adminFields?: boolean }
 ): PreparedUpdate {
   // Sessions submitted before hours_booked was saved get it filled in here.
-  const current = withHoursBooked(session.event_data, session);
+  const withHours = withHoursBooked(session.event_data, session);
+  // A tip jar edit compares with the answer the booking gave (sessions.tip_jar, the booked price), so the change reads
+  // "from Allowed to Not allowed" and picking the same answer changes nothing (lib/tip-jar.ts).
+  const bookedJar = options.adminFields && "tip_jar" in partial && typeof withHours.tip_jar !== "boolean" ? tipJarAnswer(session as never) : null;
+  const current = typeof bookedJar === "boolean" ? { ...withHours, tip_jar: bookedJar } : withHours;
   // Days are counted in the event's market time zone.
   const deadlines = computeDeadlines(current.event_date ?? session.event_date, options.now, eventTimeZone(session));
   // Admins are not bound by the six day cutoff.
@@ -675,6 +680,8 @@ export async function applyEventUpdate(
       if (touched.has("client_name")) sessionUpdate.name = next.client_name ?? null;
       if (touched.has("email")) sessionUpdate.email = next.email ?? null;
       if (touched.has("client_phone")) sessionUpdate.phone = next.client_phone ?? null;
+      // The tip jar answer: the column the booking webhook and Add event write. Never booked_price (no price moves).
+      if (touched.has("tip_jar")) sessionUpdate.tip_jar = typeof next.tip_jar === "boolean" ? next.tip_jar : null;
       if (price && booked) {
         sessionUpdate.booked_price =
           price.new_total !== null

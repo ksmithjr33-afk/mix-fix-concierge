@@ -164,7 +164,8 @@ check(
 reset();
 const ed = session().event_data;
 // Arrive by on automatic starts from the time it works out to (saving it is never sent unchanged); the name fields save as client_name.
-const roundTrip = edit.FIELD_SPECS.filter((f) => f.field !== "arrival_time").filter((f) => {
+// The tip jar on this fixture is unanswered: saving it means picking Allowed or Not allowed (scripts/test-tip-jar.mts).
+const roundTrip = edit.FIELD_SPECS.filter((f) => f.field !== "arrival_time" && f.field !== "tip_jar").filter((f) => {
   const c = edit.cleanAdminEdit({ [f.field]: edit.formValue(f.field, ed, session() as never, 2) }, ed.package, undefined, ed, session() as never);
   return !c.ok || !diff.sameValue(c.partial[savedAs(f.field)], f.field === "event_date" ? DATE : ed[savedAs(f.field)]);
 });

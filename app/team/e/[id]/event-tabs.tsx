@@ -609,6 +609,11 @@ export default function EventTabs({
         <p className="text-[15px] text-[#6B5D52]">
           {[view.date, view.arrival ? `arrive ${view.arrival}` : ""].filter(Boolean).join(", ")}
         </p>
+        {view.tipJarTop && (
+          <p className="text-[15px] font-semibold text-[#2C2420]" data-tip-jar>
+            {view.tipJarTop}
+          </p>
+        )}
         {pay && (
           <p className="text-sm text-[#55684A]">
             <span className="font-semibold">{money(pay.totalCents)}</span> estimated pay, before taxes. See the Details tab.

@@ -34,7 +34,11 @@ const ACTION_LABEL: Record<string, string> = {
   not_sent: "Not sent",
 };
 
-/** The Client list tab: change requests waiting on an admin, the client's list now, and every send and hold. */
+/**
+ * The Client tab: change requests waiting on an admin at the top, then
+ * `middle` (who we are working with, the client links, client history, the
+ * booking summary), then the client's list now and every send and hold.
+ */
 export default function ClientListPanel({
   sessionId,
   autoSend,
@@ -42,6 +46,8 @@ export default function ClientListPanel({
   log,
   listText,
   timeZone,
+  middle = null,
+  listShown = true,
 }: {
   sessionId: string;
   autoSend: boolean;
@@ -49,6 +55,8 @@ export default function ClientListPanel({
   log: PanelLog[];
   listText: string;
   timeZone: string;
+  middle?: React.ReactNode;
+  listShown?: boolean; // false while the client is still planning: no list yet
 }) {
   const router = useRouter();
   const [busy, setBusy] = useState("");
@@ -78,14 +86,10 @@ export default function ClientListPanel({
   };
 
   return (
-    <section className="bg-[#F5F0EB] rounded-2xl border border-[#DDD5CC] px-4 py-3 sm:px-5 sm:py-4 space-y-3">
-      <div className="flex flex-wrap items-baseline justify-between gap-2">
-        <h2 className="font-heading text-base font-bold text-[#2C2420]">Client shopping list</h2>
-        <span className={`text-xs rounded-full px-2 py-0.5 ${autoSend ? "bg-[#E4EBDF] text-[#55684A]" : "bg-[#E8DDD5] text-[#6B5D52]"}`}>
-          Auto send {autoSend ? "on" : "off (dry run, nothing goes to the client)"}
-        </span>
-      </div>
-
+    <div className="space-y-4">
+    {holds.length > 0 && (
+    <section className="bg-[#F5F0EB] rounded-2xl border border-[#DDD5CC] px-4 py-3 sm:px-5 sm:py-4 space-y-3" data-client-requests>
+      <h2 className="font-heading text-base font-bold text-[#2C2420]">Client requests waiting ({holds.length})</h2>
       {holds.map((h) => (
         <div key={h.id} className="rounded-xl border border-[#E3C9A0] bg-[#FFF8EC] px-3 py-3 space-y-2">
           {h.kind === "change" ? (
@@ -124,9 +128,21 @@ export default function ClientListPanel({
           )}
         </div>
       ))}
-
+    </section>
+    )}
       {message && <p className="rounded-xl bg-[#E4EBDF] text-[#55684A] px-3 py-2 text-sm">{message}</p>}
       {error && <p className="text-sm text-[#A0412D]">{error}</p>}
+
+    {middle}
+
+    {listShown && (
+    <section className="bg-[#F5F0EB] rounded-2xl border border-[#DDD5CC] px-4 py-3 sm:px-5 sm:py-4 space-y-3" data-client-list>
+      <div className="flex flex-wrap items-baseline justify-between gap-2">
+        <h2 className="font-heading text-base font-bold text-[#2C2420]">Client shopping list</h2>
+        <span className={`text-xs rounded-full px-2 py-0.5 ${autoSend ? "bg-[#E4EBDF] text-[#55684A]" : "bg-[#E8DDD5] text-[#6B5D52]"}`}>
+          Auto send {autoSend ? "on" : "off (dry run, nothing goes to the client)"}
+        </span>
+      </div>
 
       <button type="button" onClick={() => setShowList((o) => !o)} className="text-sm text-[#B5845A] underline">
         {showList ? "Hide the client's list" : "Show the client's list as it stands"}
@@ -155,5 +171,7 @@ export default function ClientListPanel({
         )}
       </div>
     </section>
+    )}
+    </div>
   );
 }

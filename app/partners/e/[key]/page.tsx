@@ -114,13 +114,14 @@ export default async function PartnerEventPage({ params }: { params: Promise<{ k
           {!v.readOnly && <Row label="Email" value={v.eventFor.email} />}
         </Card>
 
-        {home && <YourDay lines={dayLines(ed)} />}
+        {home && <YourDay lines={dayLines(ed)} tipJar={v.tipJar} />}
 
         <Card title="When and where">
           <Row label="Date" value={v.date} />
           <Row label="Bar service" value={v.serviceTimes} />
           {!home && <Row label="Bartender arrives" value={v.arrival} />}
           {!home && <Row label="Breakdown wraps up" value={v.breakdown ? `around ${v.breakdown}` : ""} />}
+          {!home && <Row label="Tip jar" value={v.tipJar.replace(/^Tip jar:\s*/, "")} />}
           <Row label="Venue" value={v.venueType} />
           <Row label="Address" value={v.mapsUrl ? <a href={v.mapsUrl} target="_blank" rel="noopener noreferrer" className="underline">{v.address}</a> : v.address} />
           <Row label="Guest count" value={v.guestCount} />

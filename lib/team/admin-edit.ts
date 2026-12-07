@@ -6,6 +6,7 @@ import { SERVICE_FEE_TEXT, splitFromCustom } from "@/lib/service-fee";
 import { serviceFeeBreakdown, type PriceChange } from "@/lib/price-change";
 import { eventDay, eventSchedule, parseClock } from "@/lib/team/time";
 import { normalizePhone } from "@/lib/team/codes";
+import { tipJarAnswer } from "@/lib/tip-jar";
 
 /**
  * The only fields an admin may change, on the "Edit everything" form or one at
@@ -52,6 +53,7 @@ export const ADMIN_EDIT_FIELDS = [
   "client_last_name",
   "email",
   "client_phone",
+  "tip_jar", // Allowed or Not allowed: never a price on either model
 ] as const;
 
 export type AdminEditField = (typeof ADMIN_EDIT_FIELDS)[number];
@@ -59,7 +61,7 @@ export type AdminEditField = (typeof ADMIN_EDIT_FIELDS)[number];
 export const isAdminEditField = (v: unknown): v is AdminEditField => typeof v === "string" && (ADMIN_EDIT_FIELDS as readonly string[]).includes(v);
 
 /** The input each field gets when it is edited in place. */
-export type FieldKind = "text" | "longtext" | "date" | "time" | "number" | "package" | "yesno" | "venue" | "list" | "eventtype" | "arrival" | "email" | "phone";
+export type FieldKind = "text" | "longtext" | "date" | "time" | "number" | "package" | "yesno" | "venue" | "list" | "eventtype" | "arrival" | "email" | "phone" | "tipjar";
 
 export type EditCard = "event" | "client" | "location" | "contact" | "style";
 
@@ -87,6 +89,8 @@ export const FIELD_SPECS: FieldSpec[] = [
   spec("guest_count", "Guest count", "event", "number", true),
   spec("package", "Package", "event", "package", true),
   spec("bartenders", "Bartenders", "event", "number", true),
+  // Confirmed so the confirm step can say no price moves.
+  spec("tip_jar", "Tip jar", "event", "tipjar", false, true),
   spec("client_first_name", "First name", "client", "text"),
   spec("client_last_name", "Last name", "client", "text"),
   spec("email", "Email", "client", "email"),
@@ -162,6 +166,9 @@ export interface SessionNames {
   name?: string | null;
   email?: string | null;
   phone?: string | null;
+  // The tip jar answer when event_data has none (lib/tip-jar.ts).
+  tip_jar?: boolean | null;
+  booked_price?: { tip_jar?: boolean | null } | null;
 }
 
 /** The client's full name, from event_data, else the booking. */
@@ -214,6 +221,10 @@ export function formValue(field: AdminEditField, ed: Record<string, unknown>, se
       return splitName(clientFullName(ed, session)).first;
     case "client_last_name":
       return splitName(clientFullName(ed, session)).last;
+    case "tip_jar": {
+      const a = tipJarAnswer({ event_data: ed, tip_jar: session.tip_jar, booked_price: session.booked_price });
+      return a === true ? "yes" : a === false ? "no" : "";
+    }
     case "email":
       return plain(v ?? session.email);
     case "client_phone":
@@ -342,6 +353,12 @@ export function cleanAdminEdit(raw: unknown, currentPackage: unknown, model?: un
       case "team_notes":
         partial[field] = String(v ?? "").trim().slice(0, 4000);
         break;
+      case "tip_jar": {
+        const t = String(v ?? "").trim().toLowerCase();
+        if (v !== true && v !== false && !["yes", "no", "true", "false", "allowed", "not allowed"].includes(t)) return { ok: false, error: "Pick Allowed or Not allowed." };
+        partial[field] = v === true || t === "yes" || t === "true" || t === "allowed";
+        break;
+      }
       case "event_date": {
         const d = formDateToEvent(String(v ?? ""));
         if (!d) return { ok: false, error: "Enter a valid event date." };

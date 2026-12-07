@@ -69,7 +69,7 @@ check("Manage staff for this event is gone", !src("app/team/e/[id]/event-tabs.ts
 check("Admin event lists open the manager view", src("lib/team/my-events.ts").includes("href: `/team/admin/e/${r.id}`") && src("app/team/admin/events/page.tsx").includes("href: `/team/admin/e/${s.id}`"));
 
 // ----- Tabs and their links -----
-check("Nine tabs in order: Pickups after Team, Receipts between Day of and Chat, Agreement last", tabs.MANAGER_TABS.map(([, l]) => l).join(" | ") === "Details | Team | Pickups | Shopping list | Client list | Day of | Receipts | Chat | Agreement");
+check("Nine tabs in order: Pickups after Team, Receipts between Day of and Chat, Agreement last", tabs.MANAGER_TABS.map(([, l]) => l).join(" | ") === "Details | Team | Pickups | Shopping list | Client | Day of | Receipts | Chat | Agreement");
 check("Tab links", tabs.managerHref("s1") === "/team/admin/e/s1" && tabs.managerHref("s1", "order") === "/team/admin/e/s1?tab=order" && tabs.managerHref("a b", "team") === "/team/admin/e/a%20b?tab=team");
 const page = src("app/team/admin/e/[id]/page.tsx");
 const bar = src("app/team/admin/e/[id]/manager-tabs.tsx");
@@ -83,10 +83,10 @@ const has = (tab: string, ...parts: string[]) => {
   const body = page.slice(at, next < 0 ? undefined : at + 1 + next);
   return at > 0 && parts.every((p) => body.includes(p));
 };
-check("Details: the event details with an Edit on each field, Edit everything, and hide", has("details", "<EditableDetails", "<Details v={v} locationExtra={venuePhotos} />", "<EditEvent", "<HideAction"));
+check("Details: the event details with an Edit on each field, Edit everything, and hide", has("details", "<EditableDetails", "<Details v={v} locationExtra={venuePhotos} manager />", "<EditEvent", "<HideAction"));
 check("Team: bartenders, assign someone, open shifts, requests, handoffs, market", has("team", "<AssignPanel", "<ShiftPanel"));
 check("Shopping list: the full order sheet inside the tab", has("order", "<OrderSheet", "initial={sheet}"));
-check("Client list: list, auto send, held changes, Review and send, the log", has("client", "<ClientListPanel", "holds=", "log=", "autoSend=", "listText="));
+check("Client: list, auto send, held changes, Review and send, the log", has("client", "<ClientListPanel", "holds=", "log=", "autoSend=", "listText="));
 check("Day of: bar setup photos, each bartender's lists, missing reports, wrap ups, time punches", has("dayof", "<BarReadyCard", "<BartenderLists", "<MissingReports", "<Closeouts", "<TimePunches"));
 check("Chat: the event team chat with Message team", has("chat", "<ManagerChat") && src("app/team/admin/e/[id]/manager-chat.tsx").includes("Message team"));
 check("The header: name, date and times, market, guests, package, and Bartender view of this event", page.includes("adminEventTitle(ed)") && page.includes("v.serviceStart") && page.includes("v.market") && page.includes("v.guestCount") && page.includes("v.package") && page.includes("?as=bartender`} ") && page.includes("Bartender view of this event"));
@@ -129,7 +129,7 @@ check("Manager components never reach bartenders: the bartender view imports not
 
 // ----- Admins see "Shopping list", never "order sheet" -----
 const os = await import("../lib/order-sheet.ts");
-check("The tab is named Shopping list, next to Client list", tabs.MANAGER_TABS.some(([k, l]) => k === "order" && l === "Shopping list") && tabs.MANAGER_TABS.some(([k, l]) => k === "client" && l === "Client list"));
+check("The tab is named Shopping list, next to Client", tabs.MANAGER_TABS.some(([k, l]) => k === "order" && l === "Shopping list") && tabs.MANAGER_TABS.some(([k, l]) => k === "client" && l === "Client"));
 check("The events list status says shopping list", os.STATUS_LABEL.not_started === "shopping list not started" && os.STATUS_LABEL.in_progress === "shopping list in progress" && os.STATUS_LABEL.all_ordered === "shopping list all ordered");
 const visible = (p: string) =>
   src(p)

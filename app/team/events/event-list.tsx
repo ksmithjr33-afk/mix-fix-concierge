@@ -145,6 +145,7 @@ export function EventRow({ e, offered = false, select, onResponded }: { e: Event
           {e.repeat && <span className="mt-0.5 mr-1 inline-block text-[11px] font-bold uppercase tracking-wide px-1.5 py-0.5 rounded bg-[#EDE3F5] text-[#5B3F7A]">{e.repeat}</span>}
           {e.noMenu && <span className="mt-0.5 inline-block text-[11px] font-bold uppercase tracking-wide px-1.5 py-0.5 rounded bg-[#F6E3DC] text-[#A0412D]">No approved menu</span>}
           {e.noIce && <span className="mt-0.5 ml-1 inline-block text-[11px] font-bold uppercase tracking-wide px-1.5 py-0.5 rounded bg-[#F6E3DC] text-[#A0412D]">Ice not assigned</span>}
+          {e.noTipJar && <span className="mt-0.5 ml-1 inline-block text-[11px] font-bold uppercase tracking-wide px-1.5 py-0.5 rounded bg-[#F6E3DC] text-[#A0412D]">Tip jar not answered</span>}
           {e.pay && <span className="block text-xs text-[#55684A]">{e.pay} estimated pay, before taxes and tips</span>}
           {e.paid && <span className={`block text-xs ${e.paid === "Not paid yet" ? "text-[#9A7049]" : "text-[#55684A]"}`}>{e.paid}</span>}
         </span>

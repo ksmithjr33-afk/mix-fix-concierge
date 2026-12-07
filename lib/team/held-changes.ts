@@ -47,6 +47,7 @@ export interface HeldSummary {
   lines: string[]; // "Guest count: from 100 to 120", scrubbed (no numbers, emails, or prices)
   rowIds: string[];
   editors: string[]; // first names
+  fields: string[]; // the fields changed: the manager Details puts a small "Changed" tag on each
 }
 
 /** What the bar shows and the one text lists. Repeat edits of one field count once, oldest to newest value. */
@@ -60,6 +61,7 @@ export function summarize(rows: HeldRow[]): HeldSummary {
     lines: recapLines(merged, { team: true }).map(scrub).filter(Boolean),
     rowIds: ordered.map((r) => r.id),
     editors: [...new Set(ordered.map((r) => r.updated_by_name ?? "").filter(Boolean))],
+    fields: merged.map((c) => c.field),
   };
 }
 

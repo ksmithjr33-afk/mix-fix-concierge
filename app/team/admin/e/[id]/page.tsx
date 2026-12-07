@@ -43,13 +43,18 @@ import { autoSendOn, holdsFor, listLog } from "@/lib/client-list-db";
 import { clientList, clientListText } from "@/lib/client-list";
 import { getSheetView, syncOrderSheet } from "@/lib/order-sheet-db";
 import { barReadyEntries } from "@/lib/team/bar-ready-db";
-import { allowedTab, isManagerTab, managerTabsFor, type ManagerTab } from "@/lib/team/manager-tabs";
+import { allowedTab, isManagerTab, managerTabsFor, tabFromQuery, type ManagerTab } from "@/lib/team/manager-tabs";
 import { eventBusinessFor } from "@/lib/team/business-db";
 import { supplyCostFor } from "@/lib/team/supply-costs-db";
 import { orderActualFor } from "@/lib/team/supply-orders-db";
 import { ORDERS_PATH } from "@/lib/team/supply-orders";
 import BusinessTab from "./business-tab";
-import { Details, DrinkSections, WhatChanged } from "../../../e/[id]/event-details";
+import { Details, DrinkSections } from "../../../e/[id]/event-details";
+import ChangeHistory from "./change-history";
+import { changeHistory } from "@/lib/team/change-history-db";
+import { drinksChanged } from "@/lib/team/edit-cards";
+import { whoLinesFor } from "@/lib/team/working-with";
+import { managerHref } from "@/lib/team/manager-tabs";
 import EditableDetails from "./editable-details";
 import { editCards } from "@/lib/team/edit-cards";
 import PackageCard from "../../../package-card";
@@ -104,7 +109,7 @@ import { billingFor } from "@/lib/partners/client-view";
 export const dynamic = "force-dynamic";
 
 // The manager view of one event, admins only: every admin section of the
-// event under tabs (Details, Team, Pickups, Shopping list, Client list, Day of,
+// event under tabs (Details, Team, Pickups, Shopping list, Client, Day of,
 // Receipts, Chat, Agreement, and Business for admins).
 // requireAdmin runs first, so bartenders (and admins in Bartender view) never
 // get past it, and every route behind each tab checks admin again on the server.
@@ -116,7 +121,7 @@ async function AdminEventPage({
   searchParams: Promise<{ [key: string]: string | string[] | undefined }>;
 }) {
   const { id } = await params;
-  const asked = (await searchParams).tab;
+  const asked = tabFromQuery((await searchParams).tab); // old ?tab=client_list links land on Client
   const askedTab: ManagerTab = isManagerTab(asked) ? asked : "details";
   const me = await requireAdmin(`/team/admin/e/${encodeURIComponent(id)}${askedTab !== "details" ? `?tab=${askedTab}` : ""}`);
   // Business is admins only: a manager asking for it gets Details, and its data never loads.
@@ -223,15 +228,17 @@ async function AdminEventPage({
           return null;
         })
       : null;
-  // Details, Client list and Chat only.
-  const [links, autoSend, listEntries, messages, muted, history, eventNumber, agreements, clockRows, payout, business, supplyCosts, lowStock, rateCard, venue, receipts, booking] = await Promise.all([
-    on("details") ? clientLinks(session, me) : null, // admins only: null for anyone else
+  // Details, Client and Chat only. The client links, client history and who we are working with are on the Client tab;
+  // Details still reads the links (the Planning card) and who we are working with (the one who is who line).
+  const clientTab = on("client");
+  const [links, autoSend, listEntries, messages, muted, history, eventNumber, agreements, clockRows, payout, business, supplyCosts, lowStock, rateCard, venue, receipts, booking, changes] = await Promise.all([
+    on("details") || clientTab ? clientLinks(session, me) : null, // admins only: null for anyone else
     on("client") ? autoSendOn() : false,
     on("client") ? listLog(id) : [],
     on("chat") ? threadMessages(id, me) : [],
     on("chat") ? mutedChats(me.id) : new Set<string>(),
-    // Client history only with Details open; the header's repeat tag reads just this email's sessions. Admins only.
-    on("details")
+    // Client history only with the Client tab open; the header's repeat tag reads just this email's sessions. Admins only.
+    clientTab
       ? historyFor(session, me).catch((err) => {
           console.error("[client history] could not load:", err);
           return null;
@@ -277,12 +284,14 @@ async function AdminEventPage({
         })
       : null,
     // The Booking card: who holds the booking, the host, planners. Shows "not set up yet" before the partners migration.
-    on("details") && isAdminRole(me.role)
+    (on("details") || clientTab) && isAdminRole(me.role)
       ? bookingCardData(session as EventSession, me.role).catch((err) => {
           console.error("[partners] booking card could not load:", err);
           return null;
         })
       : null,
+    // "See all changes" at the bottom of Details.
+    on("details") ? changeHistory(id).catch(() => []) : [],
   ]);
   // Paid prices from confirmed order receipts: admins only (null for managers).
   const paidOrders = on("order") && !planning ? await orderActualFor(me, id).catch(() => null) : null;
@@ -445,25 +454,24 @@ async function AdminEventPage({
           {addedBy && (
             <p className="px-1 text-sm text-[#6B5D52]">Added by {addedBy}</p>
           )}
-          {links && !planning && (
-            <ClientLinksCard conciergeUrl={links.conciergeUrl} eventUrl={links.eventUrl} openConcierge={links.openConcierge} openEvent={links.openEvent} status={clientStatusLine(links, v.timeZone)} />
-          )}
-          {booking && <BookingCard sessionId={id} data={booking} barback={{ ...barbackStatus(session), version: session.version }} />}
-          {history && <ClientHistoryCard history={history} clientKey={history.matchedOn} />}
-          {/* Discount and gratuity amounts: admins and managers only. */}
-          {isAdminRole(me.role) && bookingSummary(session) && <BookingSummaryCard summary={bookingSummary(session)!} />}
           {hidden || planning ? (
             // Hidden events are not edited: the cards are read only until it is unhidden.
             // Unfinished: what the booking gave us, read only (edits would be replaced when the client finishes).
             <div className="space-y-2">
-              <Details v={v} locationExtra={venuePhotos} />
+              <Details v={v} locationExtra={venuePhotos} manager />
               {planning && !hidden && <p className="px-1 text-sm text-[#6B5D52]">{PLANNING_EDIT_NOTE}</p>}
             </div>
           ) : (
             <div className="space-y-3">
-              <WhatChanged v={v} />
-              <EditableDetails sessionId={id} version={session.version} cards={editCards(v, ed, session)} packages={packages} locationExtra={venuePhotos} />
-              <DrinkSections v={v} editHref={`/team/admin/e/${encodeURIComponent(id)}?tab=order`} />
+              {/* The yellow What changed block is gone: each field changed since the team was last told has a small Changed tag. */}
+              <EditableDetails
+                sessionId={id}
+                version={session.version}
+                cards={editCards(v, ed, session, { changed: held?.fields ?? [], who: whoLinesFor(booking), clientHref: managerHref(id, "client") })}
+                packages={packages}
+                locationExtra={venuePhotos}
+              />
+              <DrinkSections v={v} editHref={`/team/admin/e/${encodeURIComponent(id)}?tab=order`} changed={drinksChanged(held?.fields ?? [])} />
               {v.lastUpdated && <p className="text-xs text-[#A39585] px-1">Last updated {v.lastUpdated}</p>}
             </div>
           )}
@@ -471,6 +479,7 @@ async function AdminEventPage({
           {!hidden && !planning && <EditEvent sessionId={id} version={session.version} initial={editValues} packages={packages} booking={bookingModel} />}
           <HideAction sessionId={id} hidden={hidden} />
           {session.calendar_only && <CalendarOnlyCard sessionId={id} />}
+          <ChangeHistory entries={changes} timeZone={v.timeZone} />
         </>
       );
     },
@@ -549,13 +558,28 @@ async function AdminEventPage({
       />
       </>
     ),
-    client: () => planning ? placeholder : (
+    // The Client tab, in order: client requests waiting, who we are working with, the client links,
+    // client history, the booking summary, then the client's list. Unfinished: no list yet.
+    client: () => (
       <ClientListPanel
+        listShown={!planning}
+        middle={
+          <>
+            {booking && <BookingCard sessionId={id} data={booking} barback={{ ...barbackStatus(session), version: session.version }} />}
+            {links && !planning && (
+              <ClientLinksCard conciergeUrl={links.conciergeUrl} eventUrl={links.eventUrl} openConcierge={links.openConcierge} openEvent={links.openEvent} status={clientStatusLine(links, v.timeZone)} />
+            )}
+            {history && <ClientHistoryCard history={history} clientKey={history.matchedOn} />}
+            {/* Discount and gratuity amounts: admins and managers only. */}
+            {isAdminRole(me.role) && bookingSummary(session) && <BookingSummaryCard summary={bookingSummary(session)!} />}
+            {planning && placeholder}
+          </>
+        }
         sessionId={id}
         autoSend={autoSend}
         timeZone={v.timeZone}
         listText={clientListText(clientList(ed))}
-        holds={pendingHolds.map((h) => ({
+        holds={(planning ? [] : pendingHolds).map((h) => ({
           id: h.id,
           kind: h.kind,
           createdAt: h.created_at,

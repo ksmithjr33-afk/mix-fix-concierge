@@ -15,6 +15,7 @@ import { eventData, marketLabel, sessionMarket } from "@/lib/team/markets";
 import { isAdminRole, type Role } from "@/lib/team/roles";
 import { teamRequestsText } from "@/lib/team-notes";
 import { GUEST_CONFIRMED_FIELD, guestCountConfirmed } from "@/lib/event-home";
+import { staffTipJarLine, tipJarAnswer, tipJarValue } from "@/lib/tip-jar";
 
 export const MIX_FIX_LINE = "469 754 8512";
 export const PHONE_HIDDEN_NOTE = "Contact number appears 48 hours before the event.";
@@ -93,7 +94,9 @@ export interface StaffEventView {
   guestCountConfirmed: string; // the date the client confirmed it ("November 21, 2026"), while it is still the count on file
   package: string;
   bartenders: number | null;
-  tipJar: string; // service fee events only: the tip jar line from the booking, or empty. Never a price.
+  tipJar: string; // the tip jar row on Details, both models (TIP_JAR_YES, TIP_JAR_NO, TIP_JAR_ASK). Never a price.
+  tipJarManager: string; // "Allowed", "Not allowed", "Not answered": the manager view's read only Details
+  tipJarTop: string; // "Tip jar: Allowed", "Tip jar: Not allowed", "Tip jar: Ask the team": near the top of the page
   teammates: string[]; // first names with the role on this event: "Sam (Barback)"
   workingAs?: string; // "You are working this event as: Barback." Only the viewer's own role, only on the staff event page
   theme: string;
@@ -126,7 +129,7 @@ export interface SessionLike {
   team_market?: string | null;
   pricing_model?: string | null;
   status?: string | null; // "in_progress": the client has not finished planning (lib/planning.ts)
-  tip_jar?: boolean | null; // the booking's tip_jar, as sent
+  tip_jar?: boolean | null; // the booking's tip_jar, as sent (an edit on Details is event_data.tip_jar, lib/tip-jar.ts)
 
   package_extras?: unknown; // the Team tab's bartenders needed (lib/team/staffing-fix.ts)
 }
@@ -211,6 +214,8 @@ const STAFF_CHANGE_FIELDS = new Set([
   // Arrive by as staff see it, when an admin edit moved it (lib/event-updates.ts arriveByNote).
   // The client's name, email and phone are never here: staff see the first name only, on the page.
   "arrive_by",
+  // The tip jar answer: staff need to know it (lib/tip-jar.ts).
+  "tip_jar",
 ]);
 
 /** True for fields staff see, so client updates to anything else do not text them. */
@@ -251,16 +256,17 @@ function guestConfirmedLine(ed: Record<string, unknown>, tz: string): string {
 export const TIP_JAR_YES = "Tip jar allowed. Tips are optional and go entirely to the bar team.";
 export const TIP_JAR_NO = "No tip jar at this event. Do not set one out.";
 
+/** Staff see "Ask the team" when nobody answered (lib/tip-jar.ts). */
+export const TIP_JAR_ASK = "Ask the team before you set one out.";
+
 /**
- * The tip jar line on Details, service fee events only, from the booking's
- * tip_jar (the booking as sent, else the booked price). Empty on gratuity
- * events and when the booking never said. Only the yes or no is read: staff
- * never see a price or the fee.
+ * The tip jar row on the staff Details, both pricing models (lib/tip-jar.ts
+ * tipJarAnswer: Details edit, else the booking, else the booked price). Only
+ * the yes or no is read: staff never see a price, the gratuity, or the fee.
  */
-export function tipJarLine(session: Pick<SessionLike, "pricing_model" | "tip_jar" | "booked_price">): string {
-  if (session.pricing_model !== "service_fee") return "";
-  const v = typeof session.tip_jar === "boolean" ? session.tip_jar : typeof session.booked_price?.tip_jar === "boolean" ? session.booked_price.tip_jar : null;
-  return v === null ? "" : v ? TIP_JAR_YES : TIP_JAR_NO;
+export function tipJarLine(session: Pick<SessionLike, "tip_jar" | "booked_price"> & { event_data?: Record<string, unknown> | null }): string {
+  const v = tipJarAnswer(session);
+  return v === null ? TIP_JAR_ASK : v ? TIP_JAR_YES : TIP_JAR_NO;
 }
 
 export function buildStaffEventView(
@@ -306,6 +312,8 @@ export function buildStaffEventView(
     package: pkg,
     bartenders: bartendersNeeded(session),
     tipJar: tipJarLine(session),
+    tipJarTop: staffTipJarLine(tipJarAnswer(session)),
+    tipJarManager: tipJarValue(tipJarAnswer(session)),
     teammates: opts.teammates ?? [],
     theme: scrub(ed.theme),
     colors: scrub(ed.event_colors),

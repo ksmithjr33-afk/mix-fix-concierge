@@ -6,6 +6,7 @@
 
 import { supabase } from "@/lib/supabase";
 import { computeDeadlines } from "@/lib/event-diff";
+import { tipJarAnswer, tipJarLine } from "@/lib/tip-jar";
 import { buildStaffEventView, firstName, type StaffEventView } from "@/lib/team/event-view";
 import { eventData, eventTimeZone } from "@/lib/team/markets";
 import { eventSchedule, formatClock, longDate, todayIn } from "@/lib/team/time";
@@ -93,6 +94,7 @@ export interface PartnerEventView {
   date: string;
   serviceTimes: string;
   arrival: string;
+  tipJar: string; // "Tip jar: Allowed", "Tip jar: Not allowed", "Tip jar: Not answered" (lib/tip-jar.ts)
   breakdown: string;
   venueType: string;
   address: string;
@@ -204,6 +206,7 @@ export async function partnerEventView(a: EventAccess, now: Date = new Date()): 
     date: v.date,
     serviceTimes: v.serviceStart && v.serviceEnd ? `${v.serviceStart} to ${v.serviceEnd}` : v.serviceStart,
     arrival: v.arrival,
+    tipJar: tipJarLine(tipJarAnswer(s)),
     breakdown: sched.endMin !== null ? formatClock(sched.endMin + 60) : "",
     venueType: v.venueType,
     address: v.address,

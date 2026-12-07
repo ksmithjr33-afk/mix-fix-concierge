@@ -253,7 +253,7 @@ const postMsg = textsTo(b1)[0]?.message ?? "";
 const postId = (db.shift_posts[0]?.id as string) ?? "";
 check(
   "A single shift keeps the detailed text",
-  postMsg === `New Mix Fix shift: ${time.shortDate(day10)}, Austin, arrive 4:00 PM, service 6:00 PM to 10:00 PM. Details and request: https://plan.test/team/shifts/${postId}`,
+  postMsg === `New Mix Fix shift: ${time.shortDate(day10)}, Austin, arrive 4:00 PM, service 6:00 PM to 10:00 PM. Tip jar: Ask the team. Details and request: https://plan.test/team/shifts/${postId}`,
   postMsg
 );
 check("The shift text has no client details", noClientData(postMsg));

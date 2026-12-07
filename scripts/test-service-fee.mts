@@ -373,12 +373,13 @@ check("Gratuity model engine unchanged: Full 100/4 tip jar $1,749", old.priceEve
   check("Tip jar no: the exact line", view({ pricing_model: "service_fee", tip_jar: false }).tipJar === "No tip jar at this event. Do not set one out.");
   check("Tip jar from the booked price when the booking column is empty", view({ pricing_model: "service_fee", tip_jar: null, booked_price: { tip_jar: false, total: 1500 } }).tipJar === ev.TIP_JAR_NO);
   check("The booking's own tip_jar wins over the booked price", view({ pricing_model: "service_fee", tip_jar: true, booked_price: { tip_jar: false } }).tipJar === ev.TIP_JAR_YES);
-  check("No tip jar line on gratuity events", view({ pricing_model: "gratuity", tip_jar: false }).tipJar === "" && view({ tip_jar: true }).tipJar === "");
-  check("No tip jar line when the booking never said", view({ pricing_model: "service_fee" }).tipJar === "");
+  // The owners want the answer on both models now (lib/tip-jar.ts), and Ask the team when nobody answered.
+  check("Gratuity events show the tip jar line too", view({ pricing_model: "gratuity", tip_jar: false }).tipJar === ev.TIP_JAR_NO && view({ tip_jar: true }).tipJar === ev.TIP_JAR_YES);
+  check("Nobody answered: staff are told to ask the team", view({ pricing_model: "service_fee" }).tipJar === ev.TIP_JAR_ASK && view({ pricing_model: "service_fee" }).tipJarTop === "Tip jar: Ask the team");
   const v = view({ pricing_model: "service_fee", tip_jar: true, booked_price: { total: 1500, service_fee: 250, package_price: 1250, tip_jar: true } });
-  check("Staff view carries no price or fee", !/1500|1250|250|service_fee|total/i.test(JSON.stringify(v).replace(/"tipJar":"[^"]*"/, "")));
+  check("Staff view carries no price or fee", !/1500|1250|250|service_fee|total/i.test(JSON.stringify(v).replace(/"tipJar(Top|Manager)?":"[^"]*"/g, "")));
   const details = src("app/team/e/[id]/event-details.tsx");
-  check("Details shows the line as one row", details.includes('<Row label="Tip jar" value={v.tipJar} />'));
+  check("Details shows the line as one row, right under Arrive by", details.includes('<Row label="Tip jar" value={manager ? v.tipJarManager : v.tipJar} />') && details.indexOf('label="Tip jar"') > details.indexOf('label="Arrive by"') && details.indexOf('label="Tip jar"') < details.indexOf('label="Bar service"'));
 }
 
 // ----- The new Bartender Only in the concierge and on the client page -----

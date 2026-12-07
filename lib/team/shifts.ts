@@ -9,6 +9,7 @@
 
 import { cityFrom } from "@/lib/team/event-list";
 import { bartendersNeeded, firstName, scrub, type SessionLike, type StaffMember } from "@/lib/team/event-view";
+import { staffTipJarLine, tipJarAnswer } from "@/lib/tip-jar";
 import { eventData, marketLabel, staffMarketsOf, type Market } from "@/lib/team/markets";
 import { eventDayStart, eventSchedule, formatClock, longDate, shortDate, todayIn, zonedInstant } from "@/lib/team/time";
 import { isAdminRole } from "@/lib/team/roles";
@@ -67,6 +68,7 @@ export interface ShiftSummary {
   eventType: string;
   guestCount: string;
   package: string;
+  tipJar: string; // "Tip jar: Allowed", "Tip jar: Not allowed", "Tip jar: Ask the team" (lib/tip-jar.ts). Never a price.
   bartenders: number | null;
   spotsOpen: number;
   timeZone: string;
@@ -107,6 +109,7 @@ export function shiftSummary(session: SessionLike, post: Pick<PostRow, "id" | "k
     eventType: scrub(ed.event_type) || "Event",
     guestCount: guestCount(ed, session),
     package: scrub(ed.package) || scrub(session.package_type),
+    tipJar: staffTipJarLine(tipJarAnswer(session)),
     bartenders: bartendersNeeded(session),
     spotsOpen,
     timeZone: s.tz,
@@ -247,7 +250,7 @@ function times(s: Pick<ShiftSummary, "arrival" | "serviceStart" | "serviceEnd">)
 export function postText(s: ShiftSummary, link: string): string {
   const t = times(s);
   const lead = s.cover ? "Mix Fix shift, cover needed" : "New Mix Fix shift";
-  return `${lead}: ${s.shortDate}, ${s.city}, arrive ${t.arrive}, service ${t.service}. Details and request: ${link}`;
+  return `${lead}: ${s.shortDate}, ${s.city}, arrive ${t.arrive}, service ${t.service}.${s.tipJar ? ` ${s.tipJar}.` : ""} Details and request: ${link}`;
 }
 
 export function gotShiftText(o: { date: string; link: string }): string {

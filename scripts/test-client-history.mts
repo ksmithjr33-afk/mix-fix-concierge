@@ -225,7 +225,7 @@ for (const p of ["app/team/admin/clients/page.tsx", "app/team/admin/clients/[key
   check(`${p} checks admin on the server before reading anything`, s.indexOf("await requireAdmin(") > 0 && s.indexOf("await requireAdmin(") < Math.min(...["clientsList(", "clientPage("].map((f) => s.indexOf(f)).filter((i) => i > 0)));
 }
 const manager = src("app/team/admin/e/[id]/page.tsx");
-check("The manager view loads history only with Details open, after the admin check", manager.includes('on("details")\n      ? historyFor(session, me)') && manager.indexOf("await requireAdmin(") < manager.indexOf("historyFor(session, me)"));
+check("The manager view loads history only with the Client tab open, after the admin check", manager.includes('clientTab\n      ? historyFor(session, me)') && manager.indexOf("await requireAdmin(") < manager.indexOf("historyFor(session, me)"));
 const bartenderFiles = ["app/team/e/[id]/page.tsx", "app/team/e/[id]/event-tabs.tsx", "app/team/e/[id]/event-details.tsx", "app/team/events/page.tsx", "lib/team/my-events.ts", "lib/team/events.ts"];
 check("No bartender page or loader reads client history", bartenderFiles.every((f) => !/client-history/.test(src(f))));
 check("The Clients link is in the admin menu only", (() => { const s = src("lib/team/header-nav.ts"); const i = s.indexOf('href: "/team/admin/clients"'); return i > s.indexOf("if (showAdmin) {") && i < s.indexOf('return [home, { href: "/team/events"'); })());

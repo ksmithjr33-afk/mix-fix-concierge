@@ -5,13 +5,17 @@ import { useState } from "react";
 import { useRouter } from "next/navigation";
 
 import type { BookingCardData } from "@/lib/partners/client-view";
+import { WORKING_WITH_CHOICES, workingWith, type WorkingWith } from "@/lib/team/working-with";
 const input = "w-full rounded-lg border border-[#DDD5CC] bg-white px-3 py-2 text-[15px] text-[#2C2420]";
 
 
 /**
- * Who holds the booking, the host, every planner with the Lead marked and how
- * each was linked, the pricing switches, and Add, Replace, and Remove.
- * Admins and managers; every action is checked again on the server.
+ * "Who we are working with", on the Client tab. One dropdown (The client, A
+ * planner, A host) shows only that person's fields. It opens on what the event
+ * already has and saves nothing by itself, so every event keeps its booking
+ * holder, host, planners and settings. More (closed by default) holds
+ * "Planner can see pricing" and "Surprise event". Admins and managers; every
+ * action is checked again on the server.
  */
 export default function BookingCard({ sessionId, data, barback }: { sessionId: string; data: BookingCardData; barback?: BarbackControlData | null }) {
   const router = useRouter();
@@ -20,6 +24,9 @@ export default function BookingCard({ sessionId, data, barback }: { sessionId: s
   const [form, setForm] = useState<null | { mode: "add" | "replace" | "host"; partnerId?: string }>(null);
   const [v, setV] = useState({ name: "", company: "", phone: "", contactEmail: "", lead: false });
   const [honoree, setHonoree] = useState<null | { name: string; phone: string; contactEmail: string }>(null);
+  const [who, setWho] = useState<WorkingWith>(() => workingWith(data));
+  const [more, setMore] = useState(false);
+  const [extra, setExtra] = useState(false); // the optional fields in the form: company, phone, email
 
   const act = async (body: Record<string, unknown>) => {
     setBusy(true);
@@ -44,8 +51,8 @@ export default function BookingCard({ sessionId, data, barback }: { sessionId: s
   if (!data.ready) {
     return (
       <section className="rounded-2xl border border-[#DDD5CC] bg-[#F5F0EB] px-4 py-3">
-        <h2 className="font-heading text-lg font-bold text-[#2C2420]">Booking</h2>
-        <p className="text-sm text-[#6B5D52]">The client holds the booking. Planners turn on once the partners database update runs.</p>
+        <h2 className="font-heading text-lg font-bold text-[#2C2420]">Who we are working with</h2>
+        <p className="text-sm text-[#6B5D52]">The client. Planners and hosts turn on once the partners database update runs.</p>
         {barback && <BarbackControl sessionId={sessionId} data={barback} />}
       </section>
     );
@@ -54,100 +61,128 @@ export default function BookingCard({ sessionId, data, barback }: { sessionId: s
   const openForm = (mode: "add" | "replace" | "host", partnerId?: string) => {
     setForm({ mode, partnerId });
     setV(mode === "host" && data.host ? { name: data.host.name, company: "", phone: data.host.phone, contactEmail: data.host.contactEmail, lead: false } : { name: "", company: "", phone: "", contactEmail: "", lead: false });
+    setExtra(false);
   };
+  // Who is on the event now, whatever the dropdown shows: nothing is hidden by picking another option.
+  const onEvent = [
+    data.planners.length ? `${data.planners.length > 1 ? "Planners" : "Planner"}: ${data.planners.map((p) => p.name || p.phone).join(", ")}` : "",
+    data.host?.name ? `Host: ${data.host.name}` : "",
+    data.holder === "planner" ? "Booked by the planner" : "",
+  ].filter(Boolean);
 
   return (
-    <section className="rounded-2xl border border-[#DDD5CC] bg-[#F5F0EB] px-4 py-3 space-y-3" aria-label="Booking">
-      <h2 className="font-heading text-lg font-bold text-[#2C2420]">Booking</h2>
+    <section className="rounded-2xl border border-[#DDD5CC] bg-[#F5F0EB] px-4 py-3 space-y-3" aria-label="Who we are working with" data-working-with>
+      <h2 className="font-heading text-lg font-bold text-[#2C2420]">Who we are working with</h2>
       {data.leadMovedWarning && (
         <p role="alert" className="rounded-xl border border-[#B3261E] bg-[#FDECEA] px-3 py-2 text-sm text-[#8C1D18]">
           {data.leadMovedWarning}
         </p>
       )}
-      {data.billing && (
-        <div className="text-[15px] text-[#2C2420]">
-          <p>
-            <span className="text-[#6B5D52]">Billed to: </span>
-            {data.billing.billedTo}
-          </p>
-          {data.billing.eventFor && (
+      <select
+        value={who}
+        disabled={busy}
+        onChange={(e) => {
+          setWho(e.target.value as WorkingWith);
+          setForm(null);
+        }}
+        className="w-full rounded-lg border border-[#DDD5CC] bg-white px-3 py-2 text-[15px] text-[#2C2420]"
+        aria-label="Who we are working with"
+      >
+        {WORKING_WITH_CHOICES.map((c) => (
+          <option key={c.value} value={c.value}>
+            {c.label}
+          </option>
+        ))}
+      </select>
+      {onEvent.length > 0 && <p className="text-sm text-[#6B5D52]">{onEvent.join(" · ")}</p>}
+
+      {who === "host" && (
+        <div className="space-y-1 text-[15px] text-[#2C2420]">
+          {data.host ? (
             <p>
-              <span className="text-[#6B5D52]">Event for: </span>
-              {data.billing.eventFor}
+              <span className="font-medium">{data.host.name}</span>
+              {data.host.phone || data.host.contactEmail ? <span className="text-sm text-[#6B5D52]"> · {[data.host.phone, data.host.contactEmail].filter(Boolean).join(" · ")}</span> : null}{" "}
+              <button type="button" onClick={() => openForm("host")} className="text-sm text-[#B5845A] underline">
+                Change
+              </button>
+              <button type="button" disabled={busy} onClick={() => act({ action: "host", name: "" })} className="ml-2 text-sm text-[#A0412D] underline">
+                Clear
+              </button>
             </p>
+          ) : (
+            !form && (
+              <button type="button" onClick={() => openForm("host")} className="text-sm text-[#B5845A] underline">
+                Add the host&apos;s name
+              </button>
+            )
           )}
-          <p className="text-xs text-[#6B5D52]">The agreement, invoice, payment link, and balance reminders go to the booking holder only, never the host.</p>
         </div>
       )}
-      <div className="space-y-1 text-[15px] text-[#2C2420]">
-        <div className="flex flex-wrap items-center gap-2">
-          <span className="text-[#6B5D52]">Booking holder</span>
-          <select
-            value={data.holder}
-            disabled={busy}
-            onChange={(e) => act({ action: "holder", holder: e.target.value })}
-            className="rounded-lg border border-[#DDD5CC] bg-white px-2 py-1 text-[15px]"
-            aria-label="Booking holder"
-          >
-            <option value="client">The client</option>
-            <option value="planner">A planner</option>
-          </select>
-        </div>
-        {data.setBy && (
-          <p className="text-xs text-[#6B5D52]">
-            Set by {data.setBy}
-            {data.setAt ? `, ${data.setAt}` : ""}
-          </p>
-        )}
-        <p>
-          <span className="text-[#6B5D52]">Host </span>
-          {data.host ? [data.host.name, data.host.phone, data.host.contactEmail].filter(Boolean).join(" · ") : "None"}{" "}
-          <button type="button" onClick={() => openForm("host")} className="text-sm text-[#B5845A] underline">
-            {data.host ? "Change" : "Add host"}
-          </button>
-          {data.host && (
-            <button type="button" disabled={busy} onClick={() => act({ action: "host", name: "" })} className="ml-2 text-sm text-[#A0412D] underline">
-              Clear
+
+      {who === "planner" && (
+        <div className="space-y-1">
+          {data.billing && (
+            <div className="text-[15px] text-[#2C2420]">
+              <p>
+                <span className="text-[#6B5D52]">Billed to: </span>
+                {data.billing.billedTo}
+              </p>
+              {data.billing.eventFor && (
+                <p>
+                  <span className="text-[#6B5D52]">Event for: </span>
+                  {data.billing.eventFor}
+                </p>
+              )}
+              <p className="text-xs text-[#6B5D52]">The agreement, invoice, payment link, and balance reminders go to the booking holder only, never the host.</p>
+            </div>
+          )}
+          <ul className="divide-y divide-[#DDD5CC]">
+            {data.planners.map((p) => (
+              <li key={p.id} className="py-2 text-[15px] text-[#2C2420] space-y-1">
+                <p>
+                  <span className="font-medium">{p.name || p.phone}</span>
+                  {p.company ? `, ${p.company}` : ""}
+                  {p.isLead && data.planners.length > 1 && <span className="ml-2 text-xs font-bold uppercase px-1.5 py-0.5 rounded bg-[#EDE3F5] text-[#5B3F7A]">Lead</span>}
+                </p>
+                <p className="text-xs text-[#6B5D52]">
+                  {p.phone} · {p.via}
+                  {p.linkedBy ? ` by ${p.linkedBy}` : ""}, {p.linkedAt}
+                </p>
+                <div className="flex flex-wrap gap-3 text-sm">
+                  {!p.isLead && (
+                    <button type="button" disabled={busy} onClick={() => act({ action: "lead", partnerId: p.id })} className="text-[#B5845A] underline">
+                      Make Lead
+                    </button>
+                  )}
+                  <button type="button" disabled={busy} onClick={() => openForm("replace", p.id)} className="text-[#B5845A] underline">
+                    Replace
+                  </button>
+                  <button type="button" disabled={busy} onClick={() => act({ action: "remove", partnerId: p.id })} className="text-[#A0412D] underline">
+                    Remove
+                  </button>
+                </div>
+              </li>
+            ))}
+          </ul>
+          {!form && (
+            <button type="button" onClick={() => openForm("add")} className="text-sm text-[#B5845A] underline">
+              {data.planners.length ? "Add another" : "Add the planner"}
             </button>
           )}
-        </p>
-      </div>
-
-      <div className="space-y-1">
-        <p className="text-sm text-[#6B5D52]">Planners</p>
-        {data.planners.length === 0 && <p className="text-[15px] text-[#6B5D52]">None.</p>}
-        <ul className="divide-y divide-[#DDD5CC]">
-          {data.planners.map((p) => (
-            <li key={p.id} className="py-2 text-[15px] text-[#2C2420] space-y-1">
-              <p>
-                <span className="font-medium">{p.name || p.phone}</span>
-                {p.company ? `, ${p.company}` : ""}
-                {p.isLead && <span className="ml-2 text-xs font-bold uppercase px-1.5 py-0.5 rounded bg-[#EDE3F5] text-[#5B3F7A]">Lead</span>}
-              </p>
-              <p className="text-xs text-[#6B5D52]">
-                {p.phone} · {p.via}
-                {p.linkedBy ? ` by ${p.linkedBy}` : ""}, {p.linkedAt}
-              </p>
-              <div className="flex flex-wrap gap-3 text-sm">
-                {!p.isLead && (
-                  <button type="button" disabled={busy} onClick={() => act({ action: "lead", partnerId: p.id })} className="text-[#B5845A] underline">
-                    Make Lead
-                  </button>
-                )}
-                <button type="button" disabled={busy} onClick={() => openForm("replace", p.id)} className="text-[#B5845A] underline">
-                  Replace
-                </button>
-                <button type="button" disabled={busy} onClick={() => act({ action: "remove", partnerId: p.id })} className="text-[#A0412D] underline">
-                  Remove
-                </button>
-              </div>
-            </li>
-          ))}
-        </ul>
-        <button type="button" onClick={() => openForm("add")} className="text-sm text-[#B5845A] underline">
-          Add a planner
-        </button>
-      </div>
+          {data.planners.length > 0 && (
+            <label className="flex items-center gap-2 pt-1 text-[15px] text-[#2C2420]">
+              <input type="checkbox" checked={data.holder === "planner"} disabled={busy} onChange={(e) => act({ action: "holder", holder: e.target.checked ? "planner" : "client" })} />
+              Booked by the planner (the Lead is billed)
+            </label>
+          )}
+          {data.setBy && (
+            <p className="text-xs text-[#6B5D52]">
+              Booking holder set by {data.setBy}
+              {data.setAt ? `, ${data.setAt}` : ""}
+            </p>
+          )}
+        </div>
+      )}
 
       {form && (
         <form
@@ -161,11 +196,21 @@ export default function BookingCard({ sessionId, data, barback }: { sessionId: s
             if (ok) setForm(null);
           }}
         >
-          <p className="text-sm font-medium text-[#2C2420]">{form.mode === "host" ? "Host" : form.mode === "replace" ? "Replace with" : "Add a planner"}</p>
+          <p className="text-sm font-medium text-[#2C2420]">{form.mode === "host" ? "Host" : form.mode === "replace" ? "Replace with" : "Planner"}</p>
           <input className={input} placeholder="Name" value={v.name} onChange={(e) => setV({ ...v, name: e.target.value })} required />
-          {form.mode !== "host" && <input className={input} placeholder="Company (optional)" value={v.company} onChange={(e) => setV({ ...v, company: e.target.value })} />}
-          <input className={input} type="tel" placeholder={form.mode === "host" ? "Phone (optional, gives the host read only access)" : "Mobile number (matches an existing planner)"} value={v.phone} onChange={(e) => setV({ ...v, phone: e.target.value })} required={form.mode !== "host"} />
-          <input className={input} type="email" placeholder="Email (optional)" value={v.contactEmail} onChange={(e) => setV({ ...v, contactEmail: e.target.value })} />
+          {/* A planner is matched by mobile number, so it is always asked. */}
+          {form.mode !== "host" && <input className={input} type="tel" placeholder="Mobile number (matches an existing planner)" value={v.phone} onChange={(e) => setV({ ...v, phone: e.target.value })} required />}
+          {extra || (form.mode === "host" && (v.phone || v.contactEmail)) ? (
+            <>
+              {form.mode !== "host" && <input className={input} placeholder="Company (optional)" value={v.company} onChange={(e) => setV({ ...v, company: e.target.value })} />}
+              {form.mode === "host" && <input className={input} type="tel" placeholder="Phone (optional, gives the host read only access)" value={v.phone} onChange={(e) => setV({ ...v, phone: e.target.value })} />}
+              <input className={input} type="email" placeholder="Email (optional)" value={v.contactEmail} onChange={(e) => setV({ ...v, contactEmail: e.target.value })} />
+            </>
+          ) : (
+            <button type="button" onClick={() => setExtra(true)} className="block text-sm text-[#B5845A] underline">
+              {form.mode === "host" ? "Add a phone or email" : "Add a company or email"}
+            </button>
+          )}
           {form.mode === "add" && (
             <label className="flex items-center gap-2 text-sm text-[#2C2420]">
               <input type="checkbox" checked={v.lead} onChange={(e) => setV({ ...v, lead: e.target.checked })} /> Make them the Lead
@@ -183,8 +228,12 @@ export default function BookingCard({ sessionId, data, barback }: { sessionId: s
         </form>
       )}
 
+      <button type="button" onClick={() => setMore((m) => !m)} aria-expanded={more} className="text-sm text-[#B5845A] underline">
+        {more ? "Less" : "More"}
+      </button>
+      {more && (
+      <div className="space-y-3" data-more>
       <div className="space-y-1 text-[15px] text-[#2C2420]">
-        <p className="text-sm text-[#6B5D52]">Pricing switches</p>
         {data.holder === "client" ? (
           <label className="flex items-center gap-2">
             <input type="checkbox" checked={data.switches.planner} disabled={busy || !data.canSetPlannerPricing} onChange={(e) => act({ action: "switch", switch: "planner_can_see_pricing", on: e.target.checked })} />
@@ -265,6 +314,9 @@ export default function BookingCard({ sessionId, data, barback }: { sessionId: s
           </>
         )}
       </div>
+
+      </div>
+      )}
 
       {data.approvals.length > 0 && (
         <div className="space-y-1">

@@ -34,6 +34,7 @@ import { saveAlerts } from "@/lib/unsaved-sessions-db";
 import { allClientRows, eventNumbersFor } from "@/lib/client-history-db";
 import { repeatLabel } from "@/lib/client-history";
 import SaveAlerts from "./save-alerts";
+import { TIP_JAR_ALERT, tipJarAlert } from "@/lib/tip-jar";
 import RequestsWaiting from "./requests-waiting";
 import { requestsWaiting, type RequestWaiting } from "@/lib/team/offers-db";
 
@@ -162,6 +163,7 @@ async function AdminEventsPage({
       menus.get(s.id)?.text ?? "",
       noMenu.has(s.id) ? "no approved menu" : "",
       noIce.has(s.id) ? "ice not assigned" : "",
+      tipJarAlert(s, item.day ?? null, today) ? TIP_JAR_ALERT : "",
     ]
       .filter(Boolean)
       .join(" · ");
@@ -175,6 +177,7 @@ async function AdminEventsPage({
       ...(requests.has(s.id) ? { request: true } : {}),
       ...(noMenu.has(s.id) ? { noMenu: true } : {}),
       ...(noIce.has(s.id) ? { noIce: true } : {}),
+      ...(tipJarAlert(s, item.day ?? null, today) ? { noTipJar: true } : {}),
       ...(repeatLabel(numbers?.get(s.id)) ? { repeat: repeatLabel(numbers?.get(s.id))! } : {}),
       ...(menu ? { menu: { state: menu.state as "unassigned" | "assigned" | "picked_up", text: menu.text } } : {}),
     };

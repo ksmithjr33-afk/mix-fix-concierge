@@ -29,6 +29,7 @@ export default function ShiftCard({ shift, sameDay }: { shift: ShiftSummary; sam
         <Row label="Guests" value={shift.guestCount} />
         <Row label="Package" value={shift.package} />
         <Row label="Bartenders" value={shift.bartenders ? String(shift.bartenders) : ""} />
+        <Row label="Tip jar" value={shift.tipJar.replace(/^Tip jar:\s*/, "")} />
         <Row label="Open spots" value={shift.cover ? "1" : String(shift.spotsOpen)} />
       </dl>
       <div className="pt-2.5">

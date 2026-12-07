@@ -30,8 +30,12 @@ export function telHref(phone: string): string {
   return `tel:${phone.replace(/[^\d+]/g, "")}`;
 }
 
-/** locationExtra: the Bar and venue photos row, under Bar details, for people who may see it. */
-export function Details({ v, locationExtra }: { v: StaffEventView; locationExtra?: React.ReactNode }) {
+/**
+ * locationExtra: the Bar and venue photos row, under Bar details, for people who may see it.
+ * manager: the manager view's read only Details (hidden or unfinished events): no What changed block
+ * (Changed tags and See all changes replace it there) and the tip jar reads Not answered.
+ */
+export function Details({ v, locationExtra, manager = false }: { v: StaffEventView; locationExtra?: React.ReactNode; manager?: boolean }) {
   return (
     <div className="space-y-3">
       {v.planning && (
@@ -39,7 +43,7 @@ export function Details({ v, locationExtra }: { v: StaffEventView; locationExtra
           {PLANNING_BANNER}
         </p>
       )}
-      <WhatChanged v={v} />
+      {!manager && <WhatChanged v={v} />}
 
       {v.workingAs && (
         <p className="rounded-2xl border border-[#DDD5CC] bg-[#F5F0EB] px-4 py-3 text-[15px] font-medium text-[#2C2420]" data-working-as>
@@ -51,12 +55,12 @@ export function Details({ v, locationExtra }: { v: StaffEventView; locationExtra
         <Row label="Client" value={v.clientFirstName} />
         <Row label="Date" value={v.date} />
         <Row label="Arrive by" value={v.arrival} />
+        <Row label="Tip jar" value={manager ? v.tipJarManager : v.tipJar} />
         <Row label="Bar service" value={v.serviceStart && v.serviceEnd ? `${v.serviceStart} to ${v.serviceEnd}` : v.serviceStart} />
         <Row label="Guest count" value={v.guestCount} />
         <Row label="Guest count confirmed by client" value={v.guestCountConfirmed} />
         <Row label="Package" value={v.package} />
         <Row label="Bartenders" value={v.bartenders !== null ? String(v.bartenders) : ""} />
-        <Row label="Tip jar" value={v.tipJar} />
         <Row label="Also working" value={v.teammates.join(", ")} />
       </Section>
 
@@ -141,7 +145,7 @@ export function WhatChanged({ v }: { v: StaffEventView }) {
  * both views; editHref (the manager view) adds an Edit that opens the Shopping
  * list tab, where each recipe is edited for this event.
  */
-export function DrinkSections({ v, editHref }: { v: StaffEventView; editHref?: string }) {
+export function DrinkSections({ v, editHref, changed = false }: { v: StaffEventView; editHref?: string; changed?: boolean }) {
   if (v.planning) {
     return (
       <section className={card}>
@@ -155,7 +159,14 @@ export function DrinkSections({ v, editHref }: { v: StaffEventView; editHref?: s
       {v.drinks.length > 0 && (
         <section className={card}>
           <div className="flex items-start justify-between gap-2 mb-2">
-            <h3 className="font-heading text-base font-bold text-[#2C2420]">{v.setMenu ? "Dive Bar set menu" : v.menuCard ? "Dive Bar menu card" : "Signature drinks"}</h3>
+            <h3 className="font-heading text-base font-bold text-[#2C2420]">
+              {v.setMenu ? "Dive Bar set menu" : v.menuCard ? "Dive Bar menu card" : "Signature drinks"}
+              {changed && (
+                <span className="ml-2 align-middle rounded bg-[#FBF0D9] px-1.5 py-0.5 text-[11px] font-bold font-sans text-[#8A5A12]" data-changed title="Changed since the team was last told">
+                  Changed
+                </span>
+              )}
+            </h3>
             {editHref && (
               <a href={editHref} className="shrink-0 inline-flex min-h-[44px] min-w-[44px] items-center justify-center rounded-lg px-2 text-sm font-medium text-[#9A7049] hover:bg-[#EDE6DF]" aria-label="Edit drink recipes on the Shopping list">
                 Edit

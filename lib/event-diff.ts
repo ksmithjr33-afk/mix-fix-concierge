@@ -102,7 +102,7 @@ export function isPricedField(field: string): boolean {
  * arrival_time is Arrive by set by hand (lib/team/time.ts eventSchedule); null
  * puts it back on automatic.
  */
-export const ADMIN_ONLY_FIELDS = ["event_type", "client_name", "email", "client_phone", "arrival_time"] as const;
+export const ADMIN_ONLY_FIELDS = ["event_type", "client_name", "email", "client_phone", "arrival_time", "tip_jar"] as const;
 
 /** The client's own contact details: never staff visible, never sent to the GHL update webhook from an admin edit. */
 export const CLIENT_CONTACT_FIELDS = new Set<string>(["client_name", "email", "client_phone"]);
@@ -180,6 +180,7 @@ const FIELD_LABELS: Record<string, string> = {
   client_phone: "Client phone",
   arrival_time: "Arrive by set by hand",
   arrive_by: "Arrive by",
+  tip_jar: "Tip jar",
 };
 
 // ---------- equality ----------
@@ -275,7 +276,29 @@ export function packageDrinkCount(pkg: unknown): number {
 // text: no HTML, no markdown, no hyphen separators, and labels in plain English.
 
 /** Free text fields that are diffed sentence by sentence instead of printed whole. */
-const LONG_TEXT_FIELDS = new Set(["special_requests", "parking_info", "bar_details", "beer_and_wine_details"]);
+const LONG_TEXT_FIELDS = new Set(["special_requests", "parking_info", "bar_details", "beer_and_wine_details", "team_notes"]);
+
+/**
+ * What a long text change added and removed. Team notes are one note per line,
+ * so they compare line by line: the notes already on file never repeat inside
+ * the change (they used to show in full twice, as before and after).
+ */
+function textDiff(field: string, oldText: unknown, newText: unknown): { added: string[]; removed: string[] } {
+  if (field !== "team_notes") return sentenceDiff(oldText, newText);
+  const lines = (v: unknown) => [...new Set(String(v ?? "").split("\n").map((l) => l.trim()).filter(Boolean))];
+  const key = (l: string) => l.toLowerCase().replace(/\s+/g, " ");
+  const was = lines(oldText);
+  const now = lines(newText);
+  const wasKeys = new Set(was.map(key));
+  const nowKeys = new Set(now.map(key));
+  return { added: now.filter((l) => !wasKeys.has(key(l))), removed: was.filter((l) => !nowKeys.has(key(l))) };
+}
+
+/** A value as a change line shows it: the tip jar as Allowed or Not allowed, everything else as formatValue. */
+function shownValue(field: string, v: unknown): string {
+  if (field === "tip_jar") return v === true ? "Allowed" : v === false ? "Not allowed" : "Not answered";
+  return formatValue(v);
+}
 
 function drinkIndexLabel(field: string): string | null {
   const m = field.match(/^signature_drinks\[(\d+)\](\.name)?$/);
@@ -370,7 +393,7 @@ export function changeBlock(c: FieldChange): string | null {
   const label = fieldLabel(c.field);
 
   if (LONG_TEXT_FIELDS.has(c.field)) {
-    const { added, removed } = sentenceDiff(c.old, c.new);
+    const { added, removed } = textDiff(c.field, c.old, c.new);
     if (added.length === 0 && removed.length === 0) return null;
     const lines = [label];
     if (added.length > 0) lines.push(`  Added: "${added.join(" ")}"`);
@@ -384,8 +407,8 @@ export function changeBlock(c: FieldChange): string | null {
   }
 
   // Nothing on file before: a "Was: None" line would only read as a mistake.
-  const was = formatValue(c.old);
-  const now = `${formatValue(c.new)}${c.note ? ` (${c.note})` : ""}`;
+  const was = shownValue(c.field, c.old);
+  const now = `${shownValue(c.field, c.new)}${c.note ? ` (${c.note})` : ""}`;
   return was === "None" ? `${label}\n  Now: ${now}` : `${label}\n  Was: ${was}\n  Now: ${now}`;
 }
 
@@ -821,7 +844,7 @@ export function recapLines(changes: FieldChange[], o: { team?: boolean } = {}): 
   return consolidateChanges(o.team ? changes : changes.filter((c) => c.field !== "team_notes")).flatMap((c) => {
     const label = fieldLabel(c.field);
     if (RECAP_LONG_TEXT.has(c.field)) {
-      const { added, removed } = sentenceDiff(c.old, c.new);
+      const { added, removed } = textDiff(c.field, c.old, c.new);
       const parts = [
         added.length > 0 ? `added "${added.join(" ")}"` : "",
         removed.length > 0 ? `removed "${removed.join(" ")}"` : "",
@@ -829,7 +852,7 @@ export function recapLines(changes: FieldChange[], o: { team?: boolean } = {}): 
       return parts.length > 0 ? [`${label}: ${parts.join(", ")}`] : [];
     }
     const isDrink = c.field.startsWith("signature_drinks[");
-    const show = (v: unknown) => (isDrink ? drinkName(v) : formatValue(v));
+    const show = (v: unknown) => (isDrink ? drinkName(v) : shownValue(c.field, v));
     if (isDrink && isEmpty(c.old)) return [`${label}: added ${show(c.new)}`];
     if (isDrink && isEmpty(c.new)) return [`${label}: removed ${show(c.old)}`];
     const was = show(c.old);

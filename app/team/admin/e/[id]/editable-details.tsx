@@ -108,6 +108,23 @@ function FieldInput({ row, value, onChange, packages }: { row: EditRow; value: s
           <option value="private_residence">Private residence</option>
         </select>
       );
+    case "tipjar":
+      return (
+        <div className="flex gap-2" role="radiogroup" aria-label={row.label}>
+          {(["yes", "no"] as const).map((o) => (
+            <button
+              key={o}
+              type="button"
+              role="radio"
+              aria-checked={value === o}
+              onClick={() => onChange(o)}
+              className={`min-h-[44px] flex-1 rounded-xl border text-[15px] font-medium ${value === o ? "border-[#2C2420] bg-[#2C2420] text-white" : "border-[#DDD5CC] bg-white text-[#2C2420]"}`}
+            >
+              {o === "yes" ? "Allowed" : "Not allowed"}
+            </button>
+          ))}
+        </div>
+      );
     case "yesno":
       return (
         <div className="flex gap-2" role="radiogroup" aria-label={row.label}>
@@ -311,9 +328,14 @@ export default function EditableDetails({
                       <dt className="text-xs text-[#A39585] uppercase tracking-wide mb-0.5">
                         {r.label}
                         {r.tag && <span className="ml-2 normal-case tracking-normal rounded bg-[#EDE6DF] px-1.5 py-0.5 text-[11px] font-medium text-[#6B5D52]">{r.tag}</span>}
+                        {r.changed && (
+                          <span className="ml-2 normal-case tracking-normal rounded bg-[#FBF0D9] px-1.5 py-0.5 text-[11px] font-bold text-[#8A5A12]" data-changed title="Changed since the team was last told">
+                            Changed
+                          </span>
+                        )}
                       </dt>
                       {!isOpen && (
-                        <dd className="text-[15px] text-[#2C2420] whitespace-pre-wrap break-words">
+                        <dd className={`text-[15px] whitespace-pre-wrap break-words ${r.highlight ? "inline-block rounded-md bg-[#FDECEA] px-2 py-0.5 font-semibold text-[#8C1D18]" : "text-[#2C2420]"}`} data-highlight={r.highlight ? "" : undefined}>
                           {r.display ? (
                             r.href ? (
                               <a href={r.href} target={r.href.startsWith("http") ? "_blank" : undefined} rel="noopener noreferrer" className="text-[#B5845A] underline">
@@ -354,6 +376,11 @@ export default function EditableDetails({
                       {stage === "confirm" && r.field === "event_date" && !preview?.priced && (
                         <p className="rounded-xl border border-[#E3C9A0] bg-[#FFF8EC] px-3 py-2 text-sm text-[#2C2420]">
                           The pricing engine does not price a date change, so the total stays {money(preview?.bookedTotal ?? null)}. Confirm to save.
+                        </p>
+                      )}
+                      {stage === "confirm" && r.confirmNote && (
+                        <p className="rounded-xl border border-[#E3C9A0] bg-[#FFF8EC] px-3 py-2 text-sm text-[#2C2420]" data-confirm-note>
+                          {r.confirmNote}
                         </p>
                       )}
                       {stage === "confirm" && preview?.arrivalNote && (
@@ -405,6 +432,7 @@ export default function EditableDetails({
 /** The new value as the confirm line shows it. */
 function shownValue(r: EditRow, v: string): string {
   if (r.kind === "arrival" && !v.trim()) return "Automatic";
+  if (r.kind === "tipjar") return v === "yes" ? "Allowed" : v === "no" ? "Not allowed" : "Not answered";
   if (r.kind === "yesno") return v === "yes" ? "Yes" : v === "no" ? "No" : "Not set";
   if (r.kind === "venue") return v === "private_residence" ? "Private residence" : v === "venue" ? "Venue" : v;
   if (r.kind === "date" && /^\d{4}-\d{2}-\d{2}$/.test(v)) {

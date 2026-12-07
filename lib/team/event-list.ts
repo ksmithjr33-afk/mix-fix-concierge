@@ -39,6 +39,7 @@ export interface EventListItem {
   request?: boolean; // admins: a client change request is waiting for Approve or Decline
   noMenu?: boolean; // admins: inside 72 hours and no approved menu uploaded
   noIce?: boolean; // admins: inside 48 hours of service start and nobody picking up ice
+  noTipJar?: boolean; // admins: upcoming and nobody answered the tip jar (lib/tip-jar.ts)
   repeat?: string; // admins: "Repeat client, 3rd event"
   calendarOnly?: boolean; // admins: added to our calendar only, nothing goes to GHL or the client
   planning?: boolean; // the client has not finished planning: "Planning not finished"

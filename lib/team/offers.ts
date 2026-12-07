@@ -437,8 +437,8 @@ export function nobodyReason(o: { open: number; planned: number; daysOut: number
 
 // ----- Texts. Nothing about order, groups, places, or who else was offered. -----
 
-export function offerText(o: { shortDate: string; city: string; arrive: string; service: string; link: string }): string {
-  return `Mix Fix shift offer: ${o.shortDate}, ${o.city}, arrive ${o.arrive}, service ${o.service}. Request it or pass: ${o.link}`;
+export function offerText(o: { shortDate: string; city: string; arrive: string; service: string; tipJar?: string; link: string }): string {
+  return `Mix Fix shift offer: ${o.shortDate}, ${o.city}, arrive ${o.arrive}, service ${o.service}.${o.tipJar ? ` ${o.tipJar}.` : ""} Request it or pass: ${o.link}`;
 }
 
 /** What someone sees right after requesting a shift. */
