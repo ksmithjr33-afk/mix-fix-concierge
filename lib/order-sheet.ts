@@ -322,6 +322,7 @@ export interface SavedLine {
   size: string | null;
   detail: string | null;
   base: Fields | null; // the calculated values when the hand edit was made
+  section_override?: string | null; // a calculated line moved to another section by hand
   removed: boolean;
   store: Store | null;
   store_item: string | null;
@@ -347,6 +348,7 @@ export interface SheetLine {
   // A hand edited line whose calculated value changed after the edit: both are shown.
   conflict: { mine: Fields; calc: Fields } | null;
   gone: boolean; // edited or ordered, then dropped from the calculation by an update
+  moved: boolean; // a calculated line moved to another section by hand (Reset to calculated moves it back)
   clientBuys: boolean;
   store: Store | null;
   storeBy: string | null;
@@ -405,6 +407,7 @@ function toLine(o: {
   saved: SavedLine | undefined;
   clientBuys: boolean;
   gone: boolean;
+  calcSection?: SectionId;
   suggest: (name: string) => Store | null;
   stores: Map<Store, StoreInfo>;
 }): SheetLine {
@@ -432,6 +435,7 @@ function toLine(o: {
     editedAt: s?.edited_at ?? null,
     conflict,
     gone: o.gone,
+    moved: o.kind === "calc" && !!s?.section_override && isSection(s.section_override) && s.section_override !== o.calcSection,
     clientBuys: o.clientBuys,
     store,
     storeBy: s?.store_by_name ?? null,
@@ -464,8 +468,10 @@ export function buildSheet(
 
   for (const c of calc) {
     const s = byKey.get(c.key);
-    const line = toLine({ ref: `k:${c.key}`, section: c.section, kind: "calc", calc: { name: c.name, quantity: c.quantity, size: c.size, detail: c.detail }, saved: s, clientBuys: c.clientBuys, gone: false, suggest, stores });
-    (s?.removed ? removed : at(c.section).lines).push(line);
+    // Moved by hand: it stays in its new section through every recalculation.
+    const section = s?.section_override && isSection(s.section_override) ? s.section_override : c.section;
+    const line = toLine({ ref: `k:${c.key}`, section, calcSection: c.section, kind: "calc", calc: { name: c.name, quantity: c.quantity, size: c.size, detail: c.detail }, saved: s, clientBuys: c.clientBuys, gone: false, suggest, stores });
+    (s?.removed ? removed : at(section).lines).push(line);
   }
   // Edited or ordered lines an update took off the calculation: flagged, not dropped silently.
   for (const s of saved) {
@@ -528,3 +534,53 @@ export function staleRows(calc: CalcLine[], saved: SavedLine[]): string[] {
     .filter((s) => s.kind === "calc" && s.line_key && !keys.has(s.line_key) && (s.removed || (!hasOverride(s) && !s.ordered)))
     .map((s) => s.id);
 }
+
+// ----- Client buys lines edited on the Shopping list -----
+
+/** A client line as the client's list words it: "Vodka — 5 bottles (750 ml) — Grey Goose or Titos". */
+function clientLineText(f: Fields): string {
+  const qty = [f.quantity, f.size ? `(${f.size})` : ""].filter(Boolean).join(" ");
+  return [f.name, qty, f.detail].filter(Boolean).join(" — ");
+}
+
+/**
+ * The client's list with the Shopping list's hand edits to "Client buys" lines
+ * laid over it: an edited line reads as edited, a removed one is gone. The edits
+ * live on the Shopping list lines, apart from the event, so a recalculation
+ * never overwrites them (Reset to calculated puts the line back). Lines match by
+ * the same keys calculatedLines gives them: the client's lines come first in
+ * each section, in the client list's order.
+ */
+export function withClientEdits(list: { sections: { title: string; lines: string[] }[]; notes: string[] }, saved: SavedLine[]) {
+  const byKey = new Map(saved.filter((s) => s.kind === "calc" && s.line_key).map((s) => [s.line_key!, s]));
+  if (byKey.size === 0) return list;
+  const seen = new Map<string, number>();
+  const sections = list.sections.map((sec) => {
+    const id = SECTION_OF[sec.title];
+    if (!id) return sec;
+    const lines: string[] = [];
+    for (const line of sec.lines) {
+      const [name, quantity = "", ...brand] = line.split(" — ");
+      const f = lineFields(name, quantity, brand.join(" — "));
+      const base = `${id}:${slug(f.name) || "item"}`;
+      const n = (seen.get(base) ?? 0) + 1;
+      seen.set(base, n);
+      const s = byKey.get(n === 1 ? base : `${base}#${n}`);
+      if (s?.removed) continue;
+      if (!s || !hasOverride(s)) {
+        lines.push(line);
+        continue;
+      }
+      lines.push(clientLineText({ name: s.name ?? f.name, quantity: s.quantity ?? f.quantity, size: s.size ?? f.size, detail: s.detail ?? f.detail }));
+    }
+    return { ...sec, lines };
+  });
+  return { ...list, sections: sections.filter((sec) => sec.lines.length > 0) };
+}
+
+/** True when a Shopping list hand edit changed what the client's list says. */
+export function clientListHandEdited(saved: SavedLine[], calc: CalcLine[]): boolean {
+  const client = new Set(calc.filter((c) => c.clientBuys).map((c) => c.key));
+  return saved.some((s) => s.kind === "calc" && s.line_key && client.has(s.line_key) && (s.removed || hasOverride(s)));
+}
+

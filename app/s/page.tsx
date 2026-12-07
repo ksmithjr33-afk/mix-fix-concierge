@@ -17,6 +17,8 @@ import { eventHome } from "@/lib/event-home-db";
 import { ALL_MONEY } from "@/lib/event-home";
 import { isServiceFeeEvent } from "@/lib/price-change";
 import { clientTipJarLine, tipJarAnswer } from "@/lib/tip-jar";
+import type { SavedLine } from "@/lib/order-sheet";
+import { teamBanner, teamChatStaff } from "@/lib/team/team-chat";
 
 // The booking fields /chat takes as query params for intake.
 const INTAKE_PARAMS = [
@@ -117,7 +119,7 @@ export default async function ShortRedirectPage({
 
   // Submitted sessions open in update mode: chat on top, event summary below.
   if (data.status === "submitted" && data.event_data) {
-    const [{ data: log }, showList, pending, menu, planners, home] = await Promise.all([
+    const [{ data: log }, showList, pending, menu, planners, home, { data: listEdits }] = await Promise.all([
       supabase.from("conversation_logs").select("update_messages").eq("session_id", sessionId).maybeSingle(),
       clientCanSeeList(sessionId).catch(() => false),
       holdsFor(sessionId, "pending").catch(() => []),
@@ -126,7 +128,13 @@ export default async function ShortRedirectPage({
       clientPlannersCard(data).catch(() => null),
       // The link always belongs to the booking holder, who sees all of the money (total, paid, balance, agreement).
       eventHome(data, ALL_MONEY).catch(() => null),
+      // Hand edits on the Shopping list to the lines the client buys: the client's list shows them.
+      // Only the item fields: never who ordered or edited a line.
+      supabase.from("order_sheet_lines").select("line_key, kind, name, quantity, size, detail, removed").eq("session_id", sessionId).eq("kind", "calc"),
     ]);
+    // Team mode: a signed in admin or manager (the team session cookie). The address can only turn it off.
+    const clientViewChosen = params.client_view === "1";
+    const team = await teamChatStaff({ clientView: clientViewChosen });
     return (
       <UpdateMode
         sessionId={sessionId}
@@ -145,6 +153,9 @@ export default async function ShortRedirectPage({
         serviceFee={isServiceFeeEvent(data.booked_price, data)}
         home={home}
         tipJar={clientTipJarLine(tipJarAnswer(data))}
+        listEdits={(listEdits as SavedLine[] | null) ?? []}
+        teamBanner={team ? teamBanner(team) : ""}
+        clientView={clientViewChosen}
         // The booking holder sees that it is a surprise.
         badge={surpriseOn(data as EventSession) ? <p className="inline-block text-[11px] font-bold uppercase tracking-wide px-1.5 py-0.5 rounded bg-[#EDE3F5] text-[#5B3F7A]">{SURPRISE_LABEL}</p> : null}
         extra={planners ? <PlannersCard sessionId={sessionId} planners={planners.planners} pricingOn={planners.pricingOn} activity={planners.activity} /> : null}

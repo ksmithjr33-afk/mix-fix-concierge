@@ -1,4 +1,5 @@
 import Link from "next/link";
+import { bookedTotalOf } from "@/lib/client-requests-db";
 import { timed } from "@/lib/timing";
 import { requireAdmin } from "@/lib/team/auth";
 import { getTeamSession, managerEventView, missingReports, teamLists } from "@/lib/team/events";
@@ -51,6 +52,11 @@ import { ORDERS_PATH } from "@/lib/team/supply-orders";
 import BusinessTab from "./business-tab";
 import { Details, DrinkSections } from "../../../e/[id]/event-details";
 import ChangeHistory from "./change-history";
+import DrinksEditor from "./drinks-editor";
+import { clientListNow } from "@/lib/order-sheet-db";
+import { drinkChoices, drinkRows } from "@/lib/team/admin-drinks";
+import { menuPool } from "@/lib/menu-catalog";
+import { packageDrinkCount } from "@/lib/event-diff";
 import { changeHistory } from "@/lib/team/change-history-db";
 import { drinksChanged } from "@/lib/team/edit-cards";
 import { whoLinesFor } from "@/lib/team/working-with";
@@ -369,6 +375,24 @@ async function AdminEventPage({
     </>
   );
 
+  // The client's list on the Client tab, with the Shopping list's Client buys hand edits on top.
+  const clientNow = clientTab && !planning ? await clientListNow(id, ed).catch(() => null) : null;
+  // The drinks editor: the Drinks card on Details and the Drinks block on the Shopping list tab.
+  const pool = menuPool(ed.package, { pricingModel: session.pricing_model });
+  const drinksEditor =
+    !hidden && !planning ? (
+      <DrinksEditor
+        key={`${session.version}`}
+        sessionId={id}
+        version={session.version}
+        saved={drinkRows(ed.signature_drinks)}
+        choices={drinkChoices(ed.package, { pricingModel: session.pricing_model })}
+        included={packageDrinkCount(ed.package)}
+        canAdd={pool !== "set" && pool !== "none"}
+        note={pool === "set" ? "Dive Bar has its set menu." : pool === "none" ? "Beer and Wine has no signature drinks." : ""}
+      />
+    ) : null;
+
   const panels: Record<ManagerTab, () => React.ReactNode> = {
     details: () => {
       // The priced Bartenders field edits the booking: the booking's number, not the Team tab's staffing number.
@@ -471,7 +495,7 @@ async function AdminEventPage({
                 packages={packages}
                 locationExtra={venuePhotos}
               />
-              <DrinkSections v={v} editHref={`/team/admin/e/${encodeURIComponent(id)}?tab=order`} changed={drinksChanged(held?.fields ?? [])} />
+              <DrinkSections v={v} editHref={`/team/admin/e/${encodeURIComponent(id)}?tab=order`} changed={drinksChanged(held?.fields ?? [])} editor={drinksEditor} />
               {v.lastUpdated && <p className="text-xs text-[#A39585] px-1">Last updated {v.lastUpdated}</p>}
             </div>
           )}
@@ -544,6 +568,14 @@ async function AdminEventPage({
     order: () => planning ? placeholder : (
       <>
       <OrderWindowStrip data={orderWindows} />
+      {/* The same drinks editor as the Drinks card on Details: the list below recalculates from the saved drinks. */}
+      {drinksEditor && (
+        <section className="rounded-2xl border border-[#DDD5CC] bg-[#F5F0EB] px-4 py-3 print:hidden" data-drinks-block>
+          <h2 className="font-heading text-base font-bold text-[#2C2420]">Drinks</h2>
+          <p className="text-sm text-[#2C2420]">{drinkRows(ed.signature_drinks).map((d) => d.name).join(", ") || "No signature drinks yet."}</p>
+          {drinksEditor}
+        </section>
+      )}
       {/* Order receipts: admins and managers add them; paid prices on lines are admins only (orderActualFor is null for managers). */}
       <div className="flex justify-end print:hidden">
         <Link href={`${ORDERS_PATH}/new?event=${encodeURIComponent(id)}`} className="rounded-lg border border-[#B5845A] px-3 py-2 text-sm font-semibold text-[#8A5F3C]">
@@ -578,7 +610,7 @@ async function AdminEventPage({
         sessionId={id}
         autoSend={autoSend}
         timeZone={v.timeZone}
-        listText={clientListText(clientList(ed))}
+        listText={clientListText(clientNow ?? clientList(ed))}
         holds={(planning ? [] : pendingHolds).map((h) => ({
           id: h.id,
           kind: h.kind,
@@ -588,7 +620,12 @@ async function AdminEventPage({
           listChanges: h.list_changes ?? "",
           price: h.price?.price_text ?? "",
           priceAmount: h.price?.amount ?? null,
+          asked: h.asked ?? "",
+          clientWords: h.client_words ?? "",
+          source: h.source ?? "",
         }))}
+        version={session.version}
+        bookedTotal={bookedTotalOf(session)}
         log={listEntries.map((l) => ({
           id: l.id,
           at: l.created_at,

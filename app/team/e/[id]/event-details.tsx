@@ -141,11 +141,12 @@ export function WhatChanged({ v }: { v: StaffEventView }) {
 }
 
 /**
- * Signature drinks (or the Dive Bar set menu) and the classics. Read only on
- * both views; editHref (the manager view) adds an Edit that opens the Shopping
- * list tab, where each recipe is edited for this event.
+ * Signature drinks (or the Dive Bar set menu) and the classics. Read only for
+ * staff; on the manager view `editor` (the drinks editor: add, remove, replace,
+ * reorder) sits in the card's heading, and editHref opens the Shopping list
+ * tab, where each recipe's wording is edited for this event.
  */
-export function DrinkSections({ v, editHref, changed = false }: { v: StaffEventView; editHref?: string; changed?: boolean }) {
+export function DrinkSections({ v, editHref, changed = false, editor }: { v: StaffEventView; editHref?: string; changed?: boolean; editor?: React.ReactNode }) {
   if (v.planning) {
     return (
       <section className={card}>
@@ -156,6 +157,13 @@ export function DrinkSections({ v, editHref, changed = false }: { v: StaffEventV
   }
   return (
     <>
+      {editor && v.drinks.length === 0 && (
+        <section className={card}>
+          <h3 className="font-heading text-base font-bold text-[#2C2420]">Signature drinks</h3>
+          <p className="text-sm text-[#6B5D52]">No signature drinks yet.</p>
+          {editor}
+        </section>
+      )}
       {v.drinks.length > 0 && (
         <section className={card}>
           <div className="flex items-start justify-between gap-2 mb-2">
@@ -167,12 +175,22 @@ export function DrinkSections({ v, editHref, changed = false }: { v: StaffEventV
                 </span>
               )}
             </h3>
-            {editHref && (
+            {editHref && !editor && (
               <a href={editHref} className="shrink-0 inline-flex min-h-[44px] min-w-[44px] items-center justify-center rounded-lg px-2 text-sm font-medium text-[#9A7049] hover:bg-[#EDE6DF]" aria-label="Edit drink recipes on the Shopping list">
                 Edit
               </a>
             )}
           </div>
+          {editor && (
+            <div className="mb-2">
+              {editor}
+              {editHref && (
+                <a href={editHref} className="text-xs text-[#9A7049] underline">
+                  Edit a recipe&apos;s wording on the Shopping list
+                </a>
+              )}
+            </div>
+          )}
           <ul className="space-y-3">
             {v.drinks.map((d, i) => (
               <li key={i} className="border-b border-[#DDD5CC] last:border-0 pb-3 last:pb-0">

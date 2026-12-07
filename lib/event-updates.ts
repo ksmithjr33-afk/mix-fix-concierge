@@ -194,6 +194,11 @@ export async function recordSubmission(sessionId: string, eventData: EventData, 
     applied: true,
   });
   if (insertError) console.error("event_updates version 1 insert error:", insertError);
+  // A management request flagged during first planning: parked on the Client tab, and the admins are texted.
+  if (!opts.addedByAdmin) {
+    const { parkFromIntake } = await import("@/lib/client-requests-db");
+    await parkFromIntake(sessionId, clean as Record<string, unknown>);
+  }
   // A booking that was showing as "Planning not finished": tell the assigned staff, work out mileage (lib/planning-db.ts).
   // Not for an event an admin adds as confirmed, which was never shown unfinished.
   if (!opts.addedByAdmin && bookedRow && (bookedRow as { status?: unknown }).status === "in_progress") {

@@ -176,8 +176,8 @@ export interface HoldRow {
   id: string;
   session_id: string;
   created_at: string;
-  kind: "change" | "custom_recipe";
-  status: "pending" | "approved" | "declined";
+  kind: "change" | "custom_recipe" | "extra_drinks" | "management"; // lib/client-requests.ts
+  status: "pending" | "approved" | "declined" | "handled";
   partial: EventData | null; // the held update, applied as is on approve
   changes: FieldChange[] | null;
   summary: string | null; // what the client asked to change
@@ -189,6 +189,14 @@ export interface HoldRow {
   decided_at: string | null;
   admin_text_after?: string | null; // the admin text waits for 8 AM after quiet hours
   admin_texted_at?: string | null; // the admins were texted about this request
+  // supabase/migrations/20270112_requests_and_sheet_moves.sql
+  client_words?: string | null; // what the client said, in their own words
+  asked?: string | null; // the concierge's note of what they asked
+  source?: "update" | "intake" | "converted" | null;
+  decline_reason?: string | null; // the client sees it on their event page
+  handled_note?: string | null; // a management request: what was agreed
+  price_choice?: Record<string, unknown> | null;
+  update_id?: string | null;
 }
 
 export async function holdsFor(sessionId: string, status?: HoldRow["status"]): Promise<HoldRow[]> {
@@ -216,7 +224,7 @@ export async function sessionsWithPendingHolds(sessionIds: string[]): Promise<Se
 /** Sessions with a client change request waiting on an admin, for the events list and calendar marker. */
 export async function sessionsWithPendingRequests(sessionIds: string[]): Promise<Set<string>> {
   if (sessionIds.length === 0) return new Set();
-  const { data, error } = await supabase.from("client_list_holds").select("session_id").eq("status", "pending").eq("kind", "change").in("session_id", sessionIds);
+  const { data, error } = await supabase.from("client_list_holds").select("session_id").eq("status", "pending").in("kind", ["change", "extra_drinks", "management"]).in("session_id", sessionIds);
   if (error) return new Set();
   return new Set(((data as { session_id: string }[]) ?? []).map((r) => r.session_id));
 }
@@ -276,13 +284,17 @@ export async function holdChange(o: {
 }
 
 /** Marks a pending hold approved or declined. False when someone already decided it. */
-export async function decideHold(id: string, status: "approved" | "declined", by: Actor): Promise<boolean> {
-  const { data, error } = await supabase
-    .from("client_list_holds")
-    .update({ status, decided_by: by.id, decided_by_name: by.name, decided_at: new Date().toISOString() })
-    .eq("id", id)
-    .eq("status", "pending")
-    .select("id");
+export async function decideHold(id: string, status: "approved" | "declined" | "handled", by: Actor, extra: Record<string, unknown> = {}): Promise<boolean> {
+  const write = (more: Record<string, unknown>) =>
+    supabase
+      .from("client_list_holds")
+      .update({ status, decided_by: by.id, decided_by_name: by.name, decided_at: new Date().toISOString(), ...more })
+      .eq("id", id)
+      .eq("status", "pending")
+      .select("id");
+  let { data, error } = await write(extra);
+  // Before 20270112 runs the reason and note columns do not exist: the decision still saves.
+  if (error && Object.keys(extra).length > 0 && /decline_reason|handled_note|price_choice|column/i.test(error.message)) ({ data, error } = await write({}));
   return !error && !!data && data.length > 0;
 }
 
@@ -381,7 +393,8 @@ export async function deliveryFields(
   const url = clientListLink(session.id);
   const order_sheet_url = orderSheetLink(session.id);
   const enabled = await autoSendOn();
-  const list = clientList(session.event_data ?? {});
+  // With the Shopping list's Client buys hand edits on top (lib/order-sheet-db.ts, loaded here to keep the imports one way).
+  const list = await (await import("@/lib/order-sheet-db")).clientListNow(session.id, session.event_data ?? {});
   const blank = { ...clientListFields({ enabled, send: false, reason: null, changes: "", url, list }), order_sheet_url };
   for (const r of rows) out.set(r.id, blank);
 
@@ -437,7 +450,7 @@ export function listWouldChange(before: EventData, after: EventData): { changed:
 /** Records the first list going out after a custom recipe review. */
 export async function releaseFirstList(session: SessionLike, holdId: string, by: Actor): Promise<ClientListFields & { order_sheet_url: string }> {
   const enabled = await autoSendOn();
-  const list = clientList(session.event_data ?? {});
+  const list = await (await import("@/lib/order-sheet-db")).clientListNow(session.id, session.event_data ?? {});
   const now = new Date().toISOString();
   await saveState(session.id, { last_list: list, released: true, first_sent_at: now, last_sent_at: now });
   await log({

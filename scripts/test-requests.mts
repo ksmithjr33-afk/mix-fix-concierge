@@ -156,7 +156,7 @@ check("In quiet hours, an event within 24 hours texts the admins right away", ad
 
 reset();
 await clientUpdate({ signature_drinks: [PALOMA, MARG] }, late);
-await actions.declineHold(admin, "s1", holds()[0].id);
+await actions.declineHold(admin, "s1", holds()[0].id, "Too close to the event");
 await requests.sendRequestTexts(at(8, 0, addDays(today, 1)));
 check("A request decided before 8:00 AM is not texted", adminTexts().length === 0);
 
@@ -192,7 +192,7 @@ await clientUpdate({ signature_drinks: [PALOMA, MARG] }, NOON);
 const before = JSON.stringify(session());
 hooks.length = 0;
 texts.length = 0;
-const no = await actions.declineHold(admin, "s1", holds()[0].id);
+const no = await actions.declineHold(admin, "s1", holds()[0].id, "Too close to the event");
 check("Decline changes nothing on the event", no.ok && JSON.stringify(session()) === before && (db.event_updates as unknown[]).length === 1);
 check("Decline texts nobody on the team", texts.length === 0);
 const declined = updateHooks().at(-1);
@@ -220,13 +220,13 @@ reset();
 await clientUpdate({ signature_drinks: [PALOMA, MARG] }, NOON);
 check("The events list knows which events have a request waiting", (await cldb.sessionsWithPendingRequests(["s1", "s2"])).has("s1"));
 const eventsPage = src("app/team/admin/events/page.tsx");
-check("The events list shows a request marker", eventsPage.includes('"change request waiting"') && eventsPage.includes("request: true"));
+check("The events list shows a request marker", eventsPage.includes('"client request waiting"') && eventsPage.includes("request: true"));
 const cal = src("app/team/calendar-view.tsx");
-check("The calendar shows a request marker and explains it", cal.includes("e.request &&") && cal.includes("Change request"));
+check("The calendar shows a request marker and explains it", cal.includes("e.request &&") && cal.includes("Client request"));
 const managerPage = src("app/team/admin/e/[id]/page.tsx");
 check("The Client list tab has a count of requests waiting", managerPage.includes("client: planning ? 0 : pendingHolds.length"));
-const panel = src("app/team/admin/e/[id]/client-list-panel.tsx");
-check("The Client list tab shows the full before and after and the price difference, with Approve and Decline", panel.includes("h.blocks") && panel.includes("Price difference") && panel.includes('act("approve"') && panel.includes('act("decline"') && managerPage.includes("changeBlocks("));
+const panel = src("app/team/admin/e/[id]/client-list-panel.tsx") + src("app/team/admin/e/[id]/request-card.tsx");
+check("The Client tab shows the full before and after and the price difference, with Approve and Decline", panel.includes("h.blocks") && panel.includes("Price difference") && panel.includes('action: "approve"') && panel.includes('action: "decline"') && managerPage.includes("changeBlocks("));
 check("Approve and Decline are admin only on the server", src("app/api/team/admin/client-list/route.ts").includes('!isAdminRole(staff.role)') && src("lib/client-list-actions.ts").includes('!isAdminRole(admin.role)'));
 check("The request message is plain and honest", cl.CHANGE_REQUEST_MESSAGE.includes("not confirmed yet") && !/\bsaved\b/i.test(cl.CHANGE_REQUEST_MESSAGE));
 

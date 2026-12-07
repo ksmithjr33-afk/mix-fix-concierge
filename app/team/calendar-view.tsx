@@ -81,7 +81,7 @@ function Chip({ e, big, select, marketLabel }: { e: EventListItem; big: boolean;
   const on = !!select?.selected.has(e.id);
   const unread = e.chat?.unread ?? 0;
   const market = marketLabel(e.market);
-  const title = [e.arrival || "Time TBD", e.title, e.subtitle, market, tone.label, e.menu?.text, e.request ? "Change request waiting" : "", e.noMenu ? "No approved menu" : "", e.noIce ? "Ice not assigned" : "", e.noTipJar ? "Tip jar not answered" : "", e.calendarOnly ? "Calendar only" : "", e.planning ? "Planning not finished" : "", e.repeat ?? "", teamLineText(e.team), unread ? `${unread} unread messages` : ""].filter(Boolean).join(" · ");
+  const title = [e.arrival || "Time TBD", e.title, e.subtitle, market, tone.label, e.menu?.text, e.request ? "Client request waiting" : "", e.noMenu ? "No approved menu" : "", e.noIce ? "Ice not assigned" : "", e.noTipJar ? "Tip jar not answered" : "", e.calendarOnly ? "Calendar only" : "", e.planning ? "Planning not finished" : "", e.repeat ?? "", teamLineText(e.team), unread ? `${unread} unread messages` : ""].filter(Boolean).join(" · ");
   return (
     <div className={`relative rounded-lg border border-l-4 ${tone.chip} ${on ? "ring-2 ring-[#B5845A]" : ""} hover:brightness-[0.97] transition`}>
       {select && <Pick e={e} select={select} />}
@@ -94,7 +94,7 @@ function Chip({ e, big, select, marketLabel }: { e: EventListItem; big: boolean;
         <span className={`block font-heading font-bold text-[#2C2420] ${big ? "text-base break-words" : "text-[13px] leading-snug truncate"}`}>{e.title}</span>
         {e.subtitle && <span className={`block text-[#6B5D52] ${big ? "text-sm break-words" : "text-[11px] truncate"}`}>{e.subtitle}</span>}
         {e.menu && <span className={`block ${big ? "text-sm" : "text-[11px] truncate"} ${MENU_TEXT[e.menu.state]}`}>{e.menu.text}</span>}
-        {e.request && <span className={`block font-semibold text-[#9A5B12] ${big ? "text-sm" : "text-[11px] truncate"}`}>Change request</span>}
+        {e.request && <span className={`block font-semibold text-[#9A5B12] ${big ? "text-sm" : "text-[11px] truncate"}`}>Client request</span>}
         {e.noMenu && <span className={`block font-semibold text-[#A0412D] ${big ? "text-sm" : "text-[11px] truncate"}`}>No approved menu</span>}
         {e.noIce && <span className={`block font-semibold text-[#A0412D] ${big ? "text-sm" : "text-[11px] truncate"}`}>Ice not assigned</span>}
         {e.noTipJar && <span className={`block font-semibold text-[#A0412D] ${big ? "text-sm" : "text-[11px] truncate"}`}>Tip jar not answered</span>}
@@ -287,7 +287,7 @@ export default function CalendarView({
           {audience === "admin" && (
             <li className="flex items-center gap-1.5">
               <span className="h-2.5 w-2.5 rotate-45 bg-[#D9902F] ring-2 ring-white" />
-              Change request
+              Client request
             </li>
           )}
         </ul>

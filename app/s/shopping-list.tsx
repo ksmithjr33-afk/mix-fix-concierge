@@ -2,11 +2,13 @@
 // is saved now with the same logic as the shopping list they are sent.
 
 import { clientList } from "@/lib/client-list";
+import { withClientEdits, type SavedLine } from "@/lib/order-sheet";
 
 type EventData = Record<string, unknown>;
 
-export default function ShoppingList({ data, pending }: { data: EventData; pending: boolean }) {
-  const list = clientList(data);
+/** edits: the Shopping list's hand edits to Client buys lines (lib/order-sheet.ts withClientEdits). */
+export default function ShoppingList({ data, pending, edits = [] }: { data: EventData; pending: boolean; edits?: SavedLine[] }) {
+  const list = withClientEdits(clientList(data), edits);
   return (
     <section id="shopping-list" className="bg-[#F5F0EB] rounded-2xl border border-[#DDD5CC] px-4 py-3 sm:px-5 sm:py-4 scroll-mt-4">
       <h2 className="font-heading text-lg font-bold text-[#2C2420]">Your shopping list</h2>

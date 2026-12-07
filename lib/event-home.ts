@@ -244,4 +244,5 @@ export const REQUEST_STATUS = {
   declined: "Not approved",
   manager: "A manager will reach out",
   price: "Saved. Our team is confirming the price",
+  handled: "Handled by our team",
 } as const;

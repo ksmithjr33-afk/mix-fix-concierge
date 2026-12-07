@@ -723,7 +723,7 @@ export function planUpdate(
   // The concierge never creates a drink: a new or changed mocktail not on a loaded
   // mocktail menu becomes a follow up holding its drink spot. Saved drinks stay as they are.
   if (Array.isArray(updates.signature_drinks)) {
-    const mock = guardMocktails(updates.signature_drinks as unknown[], { saved: currentDrinks, allowsMocktails: mocktailsAllowed(nextPkg) && !classicsOnly });
+    const mock = guardMocktails(updates.signature_drinks as unknown[], { saved: currentDrinks, allowsMocktails: (mocktailsAllowed(nextPkg) || options.adminFields === true) && !classicsOnly });
     updates.signature_drinks = mock.drinks;
     const notes = mocktailNotes({ ...current, ...updates }, mock);
     if (notes.special_requests !== undefined) updates.special_requests = notes.special_requests;

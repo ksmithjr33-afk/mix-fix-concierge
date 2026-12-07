@@ -1,4 +1,8 @@
 import Anthropic from "@anthropic-ai/sdk";
+import { teamApplyUpdate, teamChatStaff, teamPromptSection, teamToolResult, TEAM_PRICE_PROPERTY } from "@/lib/team/team-chat";
+import type { StaffMember } from "@/lib/team/event-view";
+import { parkFromUpdate } from "@/lib/client-requests-db";
+import { clientWords } from "@/lib/client-requests";
 import { buildIntakePrompt } from "@/lib/system-prompt";
 import { bookingPackageSection } from "@/lib/package-prompt";
 import { BO_CLASSICS_LINE, isServiceFeeBartenderOnlyBooking } from "@/lib/bartender-only";
@@ -399,7 +403,7 @@ function updateToolResult(result: ApplyResult | null, recorded: Recorded | null 
   return `TOOL RESULT:\n\n${parts.join("\n\n")}`;
 }
 
-async function updateModeResponse(session: SessionRow, messages: ChatMessage[], chatStartVersion: number, origin: string, partner: PartnerChat | null = null) {
+async function updateModeResponse(session: SessionRow, messages: ChatMessage[], chatStartVersion: number, origin: string, partner: PartnerChat | null = null, team: StaffMember | null = null) {
   const eventData = session.event_data as EventData;
   // A planner who does not hold the booking never hears a price and never accepts one: priced changes go to the holder.
   const approvalOnly = !!partner && !partner.ctx.holdsBooking;
@@ -427,8 +431,11 @@ async function updateModeResponse(session: SessionRow, messages: ChatMessage[], 
   // Cached: the tools and this prompt are the same on every turn of the chat
   // and on the follow up turn, so later requests reuse them instead of
   // resending ~all of it. Same words to the model, only faster and cheaper.
-  const system: Anthropic.TextBlockParam[] = [{ type: "text", text: systemText, cache_control: { type: "ephemeral" } }];
-  const tools = [quotePriceChangeTool, updateEventDataTool];
+  const system: Anthropic.TextBlockParam[] = [{ type: "text", text: team ? `${systemText}\n\n${teamPromptSection(team)}` : systemText, cache_control: { type: "ephemeral" } }];
+  // Team mode: the update tool also takes the price choice (lib/team/team-chat.ts).
+  const tools = team
+    ? [quotePriceChangeTool, { ...updateEventDataTool, input_schema: { ...updateEventDataTool.input_schema, properties: { ...(updateEventDataTool.input_schema.properties as Record<string, unknown>), ...TEAM_PRICE_PROPERTY } } } as Anthropic.Tool]
+    : [quotePriceChangeTool, updateEventDataTool];
   const history: Anthropic.MessageParam[] = messages.map((m: ChatMessage) => ({
     role: m.role as "user" | "assistant",
     content: partner && !partner.money.total ? hideMoney(m.content) : m.content,
@@ -541,7 +548,7 @@ async function updateModeResponse(session: SessionRow, messages: ChatMessage[], 
               // The engine cannot price it: save it now as the client asked (no retry,
               // no second confirmation), mark the price pending, and text the admins.
               // A change that goes to our team as a request inside six days stays a request.
-              if (lastQuote && unpriced(lastQuote.price) && !lastQuote.listHold && !lastQuote.diveMenuSet) {
+              if (!team && lastQuote && unpriced(lastQuote.price) && !lastQuote.listHold && !lastQuote.diveMenuSet) {
                 const saved = await applyEventUpdate(session.id, input, { clientQuoted }).catch((err) => {
                   console.error("price pending save failed:", err);
                   return null;
@@ -561,6 +568,25 @@ async function updateModeResponse(session: SessionRow, messages: ChatMessage[], 
               quoted_new_total: quotedNewTotal,
               ...asSent
             } = input;
+            // Team mode: an admin edit. Never parked, nothing to the client, held for the team.
+            if (team) {
+              const r = await teamApplyUpdate({
+                session,
+                partial: asSent as Record<string, unknown>,
+                staff: team,
+                priceChoice: (asSent as Record<string, unknown>).team_price_choice,
+                teamNote: typeof input.team_note === "string" ? input.team_note : "",
+                origin,
+              }).catch((err) => {
+                console.error(`[team mode] session ${session.id} save failed:`, err);
+                return { kind: "refused" as const, reason: "The save failed. Try again, or use the manager view." };
+              });
+              void managerRequest;
+              void changeApprovalNeeded;
+              void quotedNewTotal;
+              toolResults.push({ type: "tool_result", tool_use_id: toolUse.id, content: teamToolResult(r) });
+              continue;
+            }
             let partial: Record<string, unknown> = asSent;
             if (approvalOnly && partner) {
               // Never applied for this planner: a priced change (it goes to the holder) or a payment choice.
@@ -599,6 +625,15 @@ async function updateModeResponse(session: SessionRow, messages: ChatMessage[], 
             });
             lastApply = result;
             await afterApply(result);
+            // Extra drinks and management requests: parked on the manager view's Client tab, and the admins are texted.
+            if (result) {
+              await parkFromUpdate(session.id, result.rows, {
+                changeApprovalNeeded: changeApprovalNeeded === true,
+                teamNote: typeof input.team_note === "string" ? input.team_note : "",
+                wanted: (asSent as Record<string, unknown>).signature_drinks,
+                clientWords: clientWords(messages),
+              });
+            }
             let resultText = updateToolResult(result, recorded);
             if (honoreeLine) resultText += `\n\nNOT SAVED: the day of contact number. Say exactly: "${honoreeLine}"`;
             toolResults.push({ type: "tool_result", tool_use_id: toolUse.id, content: approvalLine ? `${resultText}\n\nALSO SENT FOR APPROVAL, NOT SAVED: the part of this change that affects the price. Say exactly: "${approvalLine}"` : resultText });
@@ -682,7 +717,8 @@ async function updateModeResponse(session: SessionRow, messages: ChatMessage[], 
         if (partner && partner.access.actor.partnerId) {
           // Each planner's update chat is their own, never the client's (which can show prices).
           await savePartnerChat(session.id, partner.access.actor.partnerId, [...messages, assistantMessage(fullText.trim(), menuFilter.menus())]);
-        } else {
+        } else if (!team) {
+          // A team mode chat is never saved as the client's chat: the client never sees it.
           await saveUpdateMessages(session.id, [...messages, assistantMessage(fullText.trim(), menuFilter.menus())]);
         }
 
@@ -771,7 +807,7 @@ function knownBooking(session: SessionRow | null, facts: ReturnType<typeof booke
 }
 
 export async function POST(request: Request) {
-  const { messages: rawMessages, sessionId, clientName, email, chatStartVersion } = await request.json();
+  const { messages: rawMessages, sessionId, clientName, email, chatStartVersion, clientView } = await request.json();
   // An empty reply stored earlier (a turn that wrote nothing) is never sent back to the model.
   const messages: ChatMessage[] = (Array.isArray(rawMessages) ? rawMessages : []).filter((m: ChatMessage) => typeof m?.content === "string" && m.content.trim() !== "");
   // A planner, checked by /api/partners/chat and attached in process. Null for every browser request here.
@@ -788,7 +824,9 @@ export async function POST(request: Request) {
     }
     if (session?.status === "submitted" && session.event_data) {
       const start = typeof chatStartVersion === "number" ? chatStartVersion : session.version;
-      return updateModeResponse(session, messages, start, new URL(request.url).origin, partner);
+      // Team mode: only a signed in admin or manager, checked on every turn. A body flag can only turn it off.
+      const team = partner ? null : await teamChatStaff({ clientView: clientView === true, partner });
+      return updateModeResponse(session, messages, start, new URL(request.url).origin, partner, team);
     }
   }
 

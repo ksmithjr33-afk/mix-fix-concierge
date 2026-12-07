@@ -195,7 +195,7 @@ const versionBefore = session().version;
 const bottlesBefore = session().event_data.extra_bottles;
 hooks.length = 0;
 const bottleHold = changeHold((p) => p.extra_bottles === "Fireball");
-const decline = await actions.declineHold(admin, "s1", bottleHold.id);
+const decline = await actions.declineHold(admin, "s1", bottleHold.id, "Too close to the event");
 check("Decline leaves the event unchanged", decline.ok && session().version === versionBefore && session().event_data.extra_bottles === bottlesBefore && bottleHold.status === "declined");
 const dc = lastHook();
 check("Decline sends list_change_declined true and no list", dc?.list_change_declined === true && dc?.client_shopping_list_send === false && dc?.event_updated === false);

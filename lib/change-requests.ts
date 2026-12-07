@@ -20,6 +20,7 @@ import { eventData } from "@/lib/team/markets";
 import { adminEventTitle } from "@/lib/team/event-list";
 import { siteOrigin } from "@/lib/team/clock-db";
 import { managerHref } from "@/lib/team/manager-tabs";
+import { parkedText, TEXTED_KINDS, type RequestKind } from "@/lib/client-requests";
 
 const DAY_MS = 24 * 60 * 60 * 1000;
 
@@ -59,12 +60,14 @@ async function textAdmins(hold: HoldRow, now: Date): Promise<number> {
   const session = await getSession(hold.session_id);
   if (!session) return 0;
   const ed = eventData(session);
-  const message = requestText({
-    title: adminEventTitle(ed),
-    date: shortDate(eventSchedule(ed).day),
-    asked: requestSummary(hold.changes),
-    link: `${siteOrigin()}${managerHref(hold.session_id, "client")}`,
-  });
+  const link = `${siteOrigin()}${managerHref(hold.session_id, "client")}`;
+  const title = adminEventTitle(ed);
+  const date = shortDate(eventSchedule(ed).day);
+  // Extra drinks and management requests: what the client asked, in their words when we have them.
+  const message =
+    hold.kind === "change"
+      ? requestText({ title, date, asked: requestSummary(hold.changes), link })
+      : parkedText({ kind: hold.kind as RequestKind, title, date, asked: hold.client_words || hold.asked || "", link });
   const admins = await alertAdmins();
   const sent = await Promise.all(admins.map((a) => sendStaffText(a.phone, a.name, message)));
   return sent.filter(Boolean).length;
@@ -78,11 +81,14 @@ async function textAdmins(hold: HoldRow, now: Date): Promise<number> {
 export async function announceRequest(holdId: string, now: Date = new Date()): Promise<void> {
   try {
     const hold = await getHold(holdId);
-    if (!hold || hold.status !== "pending" || hold.kind !== "change") return;
+    if (!hold || hold.status !== "pending" || !(TEXTED_KINDS as string[]).includes(hold.kind)) return;
     const session = await getSession(hold.session_id);
     if (!session) return;
-    const error = await postListOnly(session, changeRequestFields({ pending: true, summary: requestSummary(hold.changes) }));
-    if (error) console.error(`[change-request] session ${session.id} GHL payload:`, error);
+    // GHL's change_request_pending flag stays for change requests only, exactly as before.
+    if (hold.kind === "change") {
+      const error = await postListOnly(session, changeRequestFields({ pending: true, summary: requestSummary(hold.changes) }));
+      if (error) console.error(`[change-request] session ${session.id} GHL payload:`, error);
+    }
     if (hold.admin_texted_at || hold.admin_text_after) return;
     const when = requestTextAt(eventData(session), now);
     if (when.now) {
@@ -98,7 +104,7 @@ export async function announceRequest(holdId: string, now: Date = new Date()): P
 
 /** Cron, every 5 minutes: the admin texts for requests that came in during quiet hours, at 8:00 AM. Returns texts sent. */
 export async function sendRequestTexts(now: Date = new Date()): Promise<number> {
-  const { data, error } = await supabase.from("client_list_holds").select("*").eq("status", "pending").eq("kind", "change").is("admin_texted_at", null);
+  const { data, error } = await supabase.from("client_list_holds").select("*").eq("status", "pending").in("kind", TEXTED_KINDS).is("admin_texted_at", null);
   if (error || !data) return 0; // before the columns exist
   let sent = 0;
   for (const hold of data as HoldRow[]) {

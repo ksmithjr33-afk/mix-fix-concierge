@@ -4,6 +4,7 @@
 // client's link id, or a removed planner's name. Money only as moneyAccess
 // allows. Server only.
 
+import { clientListNow } from "@/lib/order-sheet-db";
 import { supabase } from "@/lib/supabase";
 import { computeDeadlines } from "@/lib/event-diff";
 import { clientTipJarLine, tipJarAnswer } from "@/lib/tip-jar";
@@ -220,7 +221,7 @@ export async function partnerEventView(a: EventAccess, now: Date = new Date()): 
     setMenu: v.setMenu,
     menuCard: v.menuCard,
     menu: menuRow ? { typeLabel: typeLabel(menuRow.file_type), isPdf: menuRow.file_type === "application/pdf" } : null,
-    shoppingList: submitted ? clientList(s.event_data ?? {}) : null,
+    shoppingList: submitted ? await clientListNow(s.id, s.event_data ?? {}) : null,
     photos,
     dayOfContact: { name: str(ed.day_of_contact_name), phone: str(ed.day_of_contact_phone) },
     deadlines: { lastDrinkChange: longDate(deadlines.lastDrinkChangeDay), withinSixDays: deadlines.withinSixDays, daysUntil: deadlines.daysUntil },

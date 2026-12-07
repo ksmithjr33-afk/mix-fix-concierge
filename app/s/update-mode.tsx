@@ -1,5 +1,6 @@
 "use client";
 
+import type { SavedLine } from "@/lib/order-sheet";
 import { useEffect, useRef, useState } from "react";
 import EventSummary from "./event-summary";
 import ShoppingList from "./shopping-list";
@@ -51,10 +52,16 @@ export default function UpdateMode({
   home = null,
   badge = null,
   tipJar = "",
+  listEdits = [],
+  teamBanner = "",
+  clientView = false,
 }: {
+  teamBanner?: string; // "Team mode: Sam" when an admin or manager with a team session opens the event (checked on the server, every turn)
+  clientView?: boolean; // the team member chose Switch to client view: the chat never uses team mode
   home?: HomeData | null; // the countdown, bar team, payment, agreement, requests and list timing (lib/event-home-db.ts)
   badge?: React.ReactNode; // the surprise label, under the title
   tipJar?: string; // "Tip jar: Allowed" (lib/tip-jar.ts), in Your day
+  listEdits?: SavedLine[]; // the Shopping list's hand edits to Client buys lines
   initialAsks?: Asks | null; // the client's own questions: finish the drink menu, the extra drink
   cups?: boolean; // custom cups promised on an older Full Bar booking (sessions.package_extras)
   noBarback?: boolean; // a barback was never part of this booking (sessions.package_extras.barback_not_booked)
@@ -110,6 +117,8 @@ export default function UpdateMode({
           messages: [{ role: "user", content: UPDATE_OPENER }, ...visible],
           sessionId,
           chatStartVersion,
+          // Can only turn team mode off. Team mode itself comes from the team session cookie, never from the page.
+          ...(clientView ? { clientView: true } : {}),
         }),
       });
       const reader = res.body?.getReader();
@@ -294,6 +303,14 @@ export default function UpdateMode({
 
         {/* 3. The chat: closed until a button opens it. */}
         <section ref={chatRef} aria-label="Chat with us" aria-hidden={!chatOpen} className={`${chatOpen ? "flex" : "hidden"} scroll-mt-4 flex-col h-[60dvh] min-h-[360px] bg-[#F5F0EB] rounded-2xl border border-[#DDD5CC] overflow-hidden`}>
+          {teamBanner && (
+            <div className="px-4 py-2 bg-[#2C2420] text-white text-sm flex flex-wrap items-center justify-between gap-2" data-team-mode>
+              <span className="font-medium">{teamBanner}</span>
+              <a href={`/s?id=${encodeURIComponent(sessionId)}&client_view=1`} className="underline">
+                Switch to client view
+              </a>
+            </div>
+          )}
           <div className="px-4 py-2.5 border-b border-[#DDD5CC]">
             <div className="flex items-center justify-between gap-2">
               <h2 className="font-heading text-base font-bold text-[#2C2420]">Change something or ask a question</h2>
@@ -421,7 +438,7 @@ export default function UpdateMode({
 
         {/* 7. Your shopping list, or when to expect it. */}
         {showList ? (
-          <ShoppingList data={eventData} pending={pending} />
+          <ShoppingList data={eventData} pending={pending} edits={listEdits} />
         ) : home && listLine(home.listTiming) ? (
           <HomeCard title="Your shopping list" id="shopping-list">
             <p className="text-[15px] text-[#6B5D52]">{listLine(home.listTiming)}</p>

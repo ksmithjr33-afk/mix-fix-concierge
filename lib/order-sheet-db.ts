@@ -33,7 +33,9 @@ import {
   type SheetLine,
   type Store,
   type StoreInfo,
+  withClientEdits,
 } from "@/lib/order-sheet";
+import { clientList } from "@/lib/client-list";
 import { addStore, listStores, rememberLegendName } from "@/lib/order-sheet-stores";
 import { seenItems, suppliesFromSheet, supplyChanges, inNoticeWindow, type SeenItem } from "@/lib/team/supplies";
 import { eventSchedule } from "@/lib/team/time";
@@ -107,6 +109,11 @@ function eventDataOf(s: SessionLike): EventData {
   const ed = { ...(s.event_data ?? {}) };
   if (!ed.event_date && s.event_date) ed.event_date = s.event_date;
   return ed;
+}
+
+/** The client's list as it goes out: worked out from the event, with the Shopping list's Client buys hand edits on top. */
+export async function clientListNow(sessionId: string, eventData: Record<string, unknown>) {
+  return withClientEdits(clientList(eventData as never), await savedRows(sessionId));
 }
 
 async function savedRows(sessionId: string): Promise<SavedLine[]> {
@@ -327,7 +334,13 @@ async function insertRow(row: Record<string, unknown>): Promise<SavedLine | null
 }
 
 async function updateRow(id: string, patch: Record<string, unknown>): Promise<boolean> {
-  const { error } = await supabase.from("order_sheet_lines").update({ ...patch, updated_at: new Date().toISOString() }).eq("id", id);
+  let { error } = await supabase.from("order_sheet_lines").update({ ...patch, updated_at: new Date().toISOString() }).eq("id", id);
+  // Before 20270112 runs there is no section_override column: Reset still works without it.
+  if (error && "section_override" in patch && /section_override/.test(error.message)) {
+    const { section_override: _skip, ...rest } = patch;
+    void _skip;
+    if (Object.keys(rest).length > 0) ({ error } = await supabase.from("order_sheet_lines").update({ ...rest, updated_at: new Date().toISOString() }).eq("id", id));
+  }
   if (error) console.error("[order-sheet] update failed:", error.message);
   return !error;
 }
@@ -400,7 +413,19 @@ export async function applySheetAction(session: SessionLike, editor: Editor, bod
     case "reset": {
       const t = findTarget(body.ref, calc, saved, sheet);
       if (!t?.saved || t.saved.kind !== "calc") return bad("Only calculated lines can be reset.");
-      await updateRow(t.saved.id, { name: null, quantity: null, size: null, detail: null, base: null, edited_by: null, edited_by_name: null, edited_at: null });
+      await updateRow(t.saved.id, { name: null, quantity: null, size: null, detail: null, base: null, section_override: null, edited_by: null, edited_by_name: null, edited_at: null });
+      break;
+    }
+    case "move": {
+      // Another section for one line. A calculated line keeps it through recalculation; its own section clears it.
+      if (!isSection(body.section)) return bad("Pick a section.");
+      const t = findTarget(body.ref, calc, saved, sheet);
+      if (!t) return bad("That line is no longer on the sheet. Reload the page.", 404);
+      const row = await rowFor(session.id, t);
+      if (!row) return bad("Could not save. Try again.", 500);
+      const stamp = { edited_by: who.by, edited_by_name: who.name, edited_at: now };
+      if (row.kind === "added") await updateRow(row.id, { section: body.section, ...stamp });
+      else await updateRow(row.id, { section_override: t.calc && body.section === t.calc.section ? null : body.section, ...stamp });
       break;
     }
     case "keep": {

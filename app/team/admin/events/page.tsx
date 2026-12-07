@@ -8,8 +8,8 @@ import { requireAdmin } from "@/lib/team/auth";
 import { staffingByEvent } from "@/lib/team/assignments-db";
 import { staffingLabel, staffingTone, withoutHidden } from "@/lib/team/assignments";
 import { hiddenEventIds } from "@/lib/team/hidden";
-import { dayHeader, eventListItem, pastSection, upcomingSections } from "@/lib/team/event-list";
-import { chicagoToday, eventSchedule, todayIn } from "@/lib/team/time";
+import { adminEventTitle, dayHeader, eventListItem, pastSection, upcomingSections } from "@/lib/team/event-list";
+import { chicagoToday, eventSchedule, shortDate, todayIn } from "@/lib/team/time";
 import { selectBlock } from "@/lib/team/shifts";
 import { bartendersNeeded } from "@/lib/team/event-view";
 import StaffingBoard from "./staffing-board";
@@ -34,6 +34,9 @@ import { saveAlerts } from "@/lib/unsaved-sessions-db";
 import { allClientRows, eventNumbersFor } from "@/lib/client-history-db";
 import { repeatLabel } from "@/lib/client-history";
 import SaveAlerts from "./save-alerts";
+import { waitingByEvent } from "@/lib/client-requests-db";
+import { waitingLine } from "@/lib/client-requests";
+import { managerHref } from "@/lib/team/manager-tabs";
 import { TIP_JAR_ALERT, tipJarAlert } from "@/lib/tip-jar";
 import RequestsWaiting from "./requests-waiting";
 import { requestsWaiting, type RequestWaiting } from "@/lib/team/offers-db";
@@ -122,6 +125,9 @@ async function AdminEventsPage({
   }
 
   const visible = withoutHidden(allSessions, hidden);
+  // Client requests waiting on an admin, every kind, on events today or later (lib/client-requests.ts).
+  const upcomingIds = visible.filter((s) => (eventListItem(s).day ?? "9999") >= today).map((s) => s.id);
+  const waitingP = waitingByEvent(upcomingIds).catch(() => new Map<string, number>());
   // New events get a market from their address, a few per page load (the cron does the rest).
   await ensureMarkets(visible.filter((s) => (eventListItem(s).day ?? "9999") >= today), 3);
   const inRange = (s: SessionRow) => {
@@ -159,7 +165,7 @@ async function AdminEventsPage({
       // Bartenders in the event's market who did not mark the day unavailable.
       typeof availability.get(s.id) === "number" && (item.day ?? "") >= today ? `${availability.get(s.id)} available` : "",
       orders.has(s.id) ? STATUS_LABEL[orders.get(s.id)!] : "",
-      requests.has(s.id) ? "change request waiting" : heldLists.has(s.id) ? "first list waiting for review" : "",
+      requests.has(s.id) ? "client request waiting" : heldLists.has(s.id) ? "first list waiting for review" : "",
       menus.get(s.id)?.text ?? "",
       noMenu.has(s.id) ? "no approved menu" : "",
       noIce.has(s.id) ? "ice not assigned" : "",
@@ -240,6 +246,13 @@ async function AdminEventsPage({
           </p>
         </div>
         <RequestsWaiting requests={await requestsP} />
+        <ClientRequestsAlert
+          waiting={await waitingP}
+          title={(id) => {
+            const s = visible.find((x) => x.id === id);
+            return s ? [adminEventTitle(eventData(s)), shortDate(eventListItem(s).day ?? "")].filter(Boolean).join(", ") : "Event";
+          }}
+        />
         <SaveAlerts alerts={alerts} />
         {!calendar && (
         <nav className="flex flex-wrap gap-1.5 px-1" aria-label="Market">
@@ -312,3 +325,25 @@ async function AdminEventsPage({
 export default async function Page(props: { searchParams: Promise<{ [key: string]: string | string[] | undefined }> }) {
   return timed(`admin-events:${(await props.searchParams).layout ?? "default"}`, () => AdminEventsPage(props));
 }
+
+/** "Client requests waiting: N" on the alerts list, each event linked to its Client tab. */
+function ClientRequestsAlert({ waiting, title }: { waiting: Map<string, number>; title: (id: string) => string }) {
+  const total = [...waiting.values()].reduce((n, c) => n + c, 0);
+  if (total === 0) return null;
+  return (
+    <section role="alert" className="rounded-xl border-2 border-[#E0B04A] bg-[#FFF8EC] p-4 space-y-2" data-client-requests-alert>
+      <h2 className="font-semibold text-[#2C2420]">{waitingLine(total)}</h2>
+      <ul className="text-sm space-y-1">
+        {[...waiting.entries()].map(([id, n]) => (
+          <li key={id}>
+            <Link href={managerHref(id, "client")} className="text-[#9A7049] underline">
+              {title(id)}
+            </Link>
+            {n > 1 ? ` · ${n} requests` : ""}
+          </li>
+        ))}
+      </ul>
+    </section>
+  );
+}
+

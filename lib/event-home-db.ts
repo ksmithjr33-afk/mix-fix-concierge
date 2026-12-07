@@ -83,18 +83,35 @@ async function listTiming(sessionId: string): Promise<ListTiming> {
 
 /** The client's change requests: waiting, or decided in the last 30 days. Read back from the changes, in the client's words. */
 async function requestsFor(s: SessionRow, ed: Record<string, unknown>, now: Date): Promise<PendingRequest[]> {
-  const holds = (await holdsFor(s.id).catch(() => [])).filter((h) => h.kind === "change");
+  const holds = (await holdsFor(s.id).catch(() => [])).filter((h) => h.kind === "change" || h.kind === "extra_drinks" || h.kind === "management");
   const shown = requestsShown(ed);
   const out: PendingRequest[] = [];
   for (const h of holds) {
     const decided = h.decided_at ? new Date(h.decided_at).getTime() : null;
     if (h.status !== "pending" && (decided === null || now.getTime() - decided > 30 * DAY_MS)) continue;
+    // Extra drinks and management requests: in the client's own words, never the note written for our team.
+    if (h.kind !== "change") {
+      const words = (h.client_words ?? "").trim();
+      const summary = words ? `"${words.length > 140 ? `${words.slice(0, 137).trimEnd()}...` : words}"` : h.kind === "extra_drinks" ? "The extra drinks you asked for" : "A request for our management team";
+      const status =
+        h.status === "declined"
+          ? `${REQUEST_STATUS.declined}. ${(h.decline_reason ?? "").trim().replace(/\.?$/, ".")}`.replace(/\. \.$/, ".")
+          : h.status === "pending"
+            ? h.kind === "management"
+              ? REQUEST_STATUS.manager
+              : REQUEST_STATUS.pending
+            : h.status === "handled"
+              ? REQUEST_STATUS.handled
+              : REQUEST_STATUS.approved;
+      out.push({ summary, status, when: longDate(String(h.created_at).slice(0, 10)) });
+      continue;
+    }
     // An older event's requests were written for our team: never read them back here.
     const changes = (h.changes ?? []).filter((c) => shown || c.field !== "special_requests");
     const summary = recapLines(changes).join("; ");
     out.push({
       summary: summary || "A change you asked for",
-      status: REQUEST_STATUS[h.status],
+      status: h.status === "declined" && h.decline_reason ? `${REQUEST_STATUS.declined}. ${h.decline_reason.trim().replace(/\.?$/, ".")}` : REQUEST_STATUS[h.status as "pending" | "approved" | "declined"] ?? REQUEST_STATUS.approved,
       when: longDate(String(h.created_at).slice(0, 10)),
     });
   }

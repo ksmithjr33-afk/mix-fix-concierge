@@ -21,7 +21,9 @@ import { recordedPayments } from "@/lib/team/business-db";
 import { knownBalance } from "@/lib/balance";
 import { autoSendOn, listWouldChange } from "@/lib/client-list-db";
 import { firstName, type StaffMember } from "@/lib/team/event-view";
-import { adminPrice, arrivalByHand, cleanAdminEdit, cleanPriceChoice } from "@/lib/team/admin-edit";
+import { adminPrice, arrivalByHand, cleanAdminEdit, cleanPriceChoice, type CleanEdit } from "@/lib/team/admin-edit";
+import { cleanAdminDrinks, DRINKS_FIELD } from "@/lib/team/admin-drinks";
+import { ACCEPT_EXTRA_DRINKS, withTeamNotes } from "@/lib/team-notes";
 import { unpriced } from "@/lib/price-pending";
 import { barbackStatus } from "@/lib/package-extras";
 import { BO_NO_WEDDINGS, isServiceFeeBartenderOnlyBooking, isWeddingType } from "@/lib/bartender-only";
@@ -84,9 +86,24 @@ export function arrivalNote(current: EventData, next: EventData, changes: { fiel
 type FullSession = NonNullable<Awaited<ReturnType<typeof getSession>>>;
 const sessionNames = (session: FullSession) => session as FullSession & { name?: string | null; email?: string | null; phone?: string | null };
 
-/** The edit cleaned against the event as it stands. */
-function cleanEdit(session: FullSession, raw: unknown) {
-  return cleanAdminEdit(raw, session.event_data!.package, session.pricing_model, session.event_data as Record<string, unknown>, sessionNames(session));
+/**
+ * The edit cleaned against the event as it stands. Drinks (lib/team/admin-drinks.ts)
+ * are checked on their own; a warning's note is saved as a team note.
+ */
+function cleanEdit(session: FullSession, raw: unknown): CleanEdit {
+  const ed = session.event_data as Record<string, unknown>;
+  const input = raw && typeof raw === "object" ? { ...(raw as Record<string, unknown>) } : null;
+  if (!input || !(DRINKS_FIELD in input)) return cleanAdminEdit(raw, ed.package, session.pricing_model, ed, sessionNames(session));
+  const drinksRaw = input[DRINKS_FIELD];
+  delete input[DRINKS_FIELD];
+  const pkg = "package" in input ? input.package : ed.package;
+  const drinks = cleanAdminDrinks(drinksRaw, pkg, { pricingModel: session.pricing_model }, ed.signature_drinks);
+  if (!drinks.ok) return { ok: false, error: drinks.error };
+  const base: CleanEdit = Object.keys(input).length ? cleanAdminEdit(input, ed.package, session.pricing_model, ed, sessionNames(session)) : { ok: true, partial: {} };
+  if (!base.ok) return base;
+  const partial = { ...base.partial, ...drinks.partial };
+  if (drinks.note) partial.team_notes = withTeamNotes({ team_notes: partial.team_notes ?? ed.team_notes }, [`Drinks: ${drinks.note}`]).team_notes;
+  return { ok: true, partial };
 }
 
 export type PreviewResult = { ok: true; preview: AdminPreview } | { ok: false; error: string; status: number };
@@ -111,7 +128,8 @@ export async function previewAdminEdit(sessionId: string, rawChanges: unknown): 
   return {
     ok: true,
     preview: {
-      priced: !!quote?.changes.some((c) => isPricedChange(c)),
+      // Drinks past what the event has are $50 each: priced, so the confirm shows the price choice.
+      priced: !!quote?.changes.some((c) => isPricedChange(c)) || (clean.partial[ACCEPT_EXTRA_DRINKS] === true && !!quote?.changes.some((c) => c.field.startsWith("signature_drinks"))),
       // The booked total even when nothing priced changes, so a date change can show it on its confirm.
       bookedTotal: p?.booked_total ?? (typeof session.booked_price?.total === "number" ? session.booked_price.total : null),
       engineAmount: p?.amount ?? null,

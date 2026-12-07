@@ -23,9 +23,12 @@ export function SyrupBody({ s, variant, isAdmin }: { s: SyrupView; variant: "she
       <p className={`${para} font-medium text-[#A0412D]`}>
         Recipe needed.{" "}
         {isAdmin ? (
-          <a href={addRecipeHref(s.name)} className="underline print:no-underline">
-            Add a recipe or mark it bought
-          </a>
+          <>
+            <a href={addRecipeHref(s.name)} className="ml-1 inline-flex min-h-[36px] items-center rounded-lg border-2 border-[#B5845A] px-3 text-sm font-medium text-[#9A7049] no-underline print:hidden" data-create-recipe>
+              Create recipe
+            </a>{" "}
+            <span className={`font-normal ${muted}`}>or mark it bought in the library.</span>
+          </>
         ) : (
           <span className={`font-normal ${muted}`}>Ask a manager.</span>
         )}

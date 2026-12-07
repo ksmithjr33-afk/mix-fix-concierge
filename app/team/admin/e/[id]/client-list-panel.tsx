@@ -3,10 +3,14 @@
 import { useState } from "react";
 import { useRouter } from "next/navigation";
 import { timeLabel } from "@/lib/team/clock-label";
+import RequestCard from "./request-card";
 
 export interface PanelHold {
   id: string;
-  kind: "change" | "custom_recipe";
+  kind: "change" | "custom_recipe" | "extra_drinks" | "management";
+  asked?: string; // the concierge's note of what was asked
+  clientWords?: string; // the client's own words
+  source?: string; // "update", "intake", "converted"
   createdAt: string;
   summary: string;
   blocks: string[]; // every change, before and after in full
@@ -48,6 +52,8 @@ export default function ClientListPanel({
   timeZone,
   middle = null,
   listShown = true,
+  version = 0,
+  bookedTotal = null,
 }: {
   sessionId: string;
   autoSend: boolean;
@@ -57,6 +63,8 @@ export default function ClientListPanel({
   timeZone: string;
   middle?: React.ReactNode;
   listShown?: boolean; // false while the client is still planning: no list yet
+  version?: number; // the event's version, for Approve on extra drinks
+  bookedTotal?: number | null; // for the price choice on Approve
 }) {
   const router = useRouter();
   const [busy, setBusy] = useState("");
@@ -90,34 +98,10 @@ export default function ClientListPanel({
     {holds.length > 0 && (
     <section className="bg-[#F5F0EB] rounded-2xl border border-[#DDD5CC] px-4 py-3 sm:px-5 sm:py-4 space-y-3" data-client-requests>
       <h2 className="font-heading text-base font-bold text-[#2C2420]">Client requests waiting ({holds.length})</h2>
-      {holds.map((h) => (
+      {holds.map((h) => h.kind !== "custom_recipe" ? (
+        <RequestCard key={h.id} sessionId={sessionId} hold={h} timeZone={timeZone} version={version} bookedTotal={bookedTotal} onDone={(m) => { setMessage(m); router.refresh(); }} />
+      ) : (
         <div key={h.id} className="rounded-xl border border-[#E3C9A0] bg-[#FFF8EC] px-3 py-3 space-y-2">
-          {h.kind === "change" ? (
-            <>
-              <p className="text-[15px] font-medium text-[#2C2420]">Client change request</p>
-              <p className="text-sm text-[#6B5D52]">Asked {timeLabel(h.createdAt, undefined, timeZone)}, inside 6 days of the event. Not saved until you approve it.</p>
-              <div className="space-y-2">
-                {(h.blocks.length > 0 ? h.blocks : [h.summary]).map((b, i) => (
-                  <p key={i} className="text-sm text-[#2C2420] whitespace-pre-line rounded-lg bg-white border border-[#EDE6DF] px-2.5 py-1.5">
-                    {b}
-                  </p>
-                ))}
-              </div>
-              <p className="text-sm text-[#6B5D52]">
-                {h.price ? `Price difference: ${h.price}` : h.priceAmount === 0 ? "Price difference: none." : "No price difference."}
-              </p>
-              {h.listChanges && <p className="text-sm text-[#6B5D52] whitespace-pre-line">Client list changes:{"\n"}{h.listChanges}</p>}
-              <div className="flex gap-2">
-                <button type="button" disabled={!!busy} onClick={() => act("approve", h.id)} className="rounded-lg bg-[#B5845A] text-white px-4 py-2 text-sm font-medium disabled:opacity-40">
-                  {busy === `approve:${h.id}` ? "Approving..." : "Approve"}
-                </button>
-                <button type="button" disabled={!!busy} onClick={() => act("decline", h.id)} className="rounded-lg border-2 border-[#B5845A] text-[#9A7049] px-4 py-2 text-sm font-medium disabled:opacity-40">
-                  {busy === `decline:${h.id}` ? "Declining..." : "Decline"}
-                </button>
-              </div>
-              <p className="text-xs text-[#A39585]">Approve saves it like any update: the lists, the bartenders&apos; supplies list and staff texts follow, and GHL is told so it can text the client. Decline changes nothing and GHL is told.</p>
-            </>
-          ) : (
             <>
               <p className="text-[15px] font-medium text-[#2C2420]">First list held: a drink has a custom recipe</p>
               <p className="text-sm text-[#6B5D52]">Check the recipe and the list, then send it.</p>
@@ -125,7 +109,6 @@ export default function ClientListPanel({
                 {busy === `review:${h.id}` ? "Sending..." : "Review and send"}
               </button>
             </>
-          )}
         </div>
       ))}
     </section>

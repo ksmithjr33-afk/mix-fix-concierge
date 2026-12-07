@@ -311,6 +311,16 @@ function LineEditor({
           <input className={input} value={f.detail} placeholder="Grey Goose or Tito's" onChange={(e) => setF({ ...f, detail: e.target.value })} />
         </label>
         <label className="col-span-2">
+          Section{line.moved ? " (moved by hand)" : ""}
+          <select className={input} value={line.section} onChange={(e) => { commit(); call({ action: "move", ref: line.ref, section: e.target.value }); }} data-section-picker>
+            {SECTIONS.map((sec) => (
+              <option key={sec.id} value={sec.id}>
+                {sec.title}
+              </option>
+            ))}
+          </select>
+        </label>
+        <label className="col-span-2">
           Store
           <select
             className={input}
@@ -368,7 +378,7 @@ function LineEditor({
         <button type="button" onClick={commit} className="rounded-md bg-black text-white px-3 py-1.5 font-bold">
           Done
         </button>
-        {line.kind === "calc" && line.edited.length > 0 && (
+        {line.kind === "calc" && (line.edited.length > 0 || line.moved) && (
           <button type="button" onClick={() => { cancel(); call({ action: "reset", ref: line.ref }); }} className="underline">
             Reset to calculated
           </button>
