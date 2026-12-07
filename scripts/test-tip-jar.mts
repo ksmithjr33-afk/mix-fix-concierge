@@ -174,7 +174,7 @@ for (const model of ["gratuity", "service_fee"] as const) {
     const sv = view.buildStaffEventView(session() as never, {});
     check(`${model} ${label}: staff top line`, sv.tipJarTop === `Tip jar: ${staffVal}`, sv.tipJarTop);
     // 3 and 4. The client page and the planner page read the same line.
-    check(`${model} ${label}: client and planner line`, tj.tipJarLine(tj.tipJarAnswer(session() as never)) === `Tip jar: ${label}`);
+    check(`${model} ${label}: client and planner line, nothing until answered`, tj.clientTipJarLine(tj.tipJarAnswer(session() as never)) === (label === "Not answered" ? "" : `Tip jar: ${label}`));
     // 5. Shift text, offer text and open shift details.
     const sum = shifts.shiftSummary(session() as never, { id: "p1", kind: "open", market: "dallas" }, 1);
     const post = shifts.postText(sum, "https://plan.test/team/shifts/p1");
@@ -188,8 +188,8 @@ for (const model of ["gratuity", "service_fee"] as const) {
   const details = src("app/team/e/[id]/event-details.tsx");
   check("Staff: the line sits in the top block with the date and arrive by", staffPage.indexOf("view.tipJarTop") > staffPage.indexOf("arrive ${view.arrival}") && staffPage.indexOf("view.tipJarTop") < staffPage.indexOf("<nav"));
   check("Staff Details: the tip jar row is right under Arrive by", details.indexOf('label="Tip jar"') > details.indexOf('label="Arrive by"') && details.indexOf('label="Tip jar"') < details.indexOf('label="Bar service"'));
-  check("Client page: Your day carries the tip jar", src("app/s/page.tsx").includes("tipJar={tipJarLine(tipJarAnswer(data))}") && src("app/s/update-mode.tsx").includes("tipJar={tipJar}") && src("app/_event-home/sections.tsx").includes("{tipJar && <TipJarRow line={tipJar} />}"));
-  check("Planner page: the same place as the client page", src("app/partners/e/[key]/page.tsx").includes("<YourDay lines={dayLines(ed)} tipJar={v.tipJar} />") && src("lib/partners/event-page.ts").includes("tipJar: tipJarLine(tipJarAnswer(s))"));
+  check("Client page: Your day carries the tip jar", src("app/s/page.tsx").includes("tipJar={clientTipJarLine(tipJarAnswer(data))}") && src("app/s/update-mode.tsx").includes("tipJar={tipJar}") && src("app/_event-home/sections.tsx").includes("{tipJar && <TipJarRow line={tipJar} />}"));
+  check("Planner page: the same place as the client page", src("app/partners/e/[key]/page.tsx").includes("<YourDay lines={dayLines(ed)} tipJar={v.tipJar} />") && src("lib/partners/event-page.ts").includes("tipJar: clientTipJarLine(tipJarAnswer(s))"));
   check("Open shift details show it", src("app/team/shifts/shift-card.tsx").includes('<Row label="Tip jar"'));
   check("Tips: optional and all to the bar team, and the rule shows only when allowed", tj.TIP_JAR_RULE === "Tips are optional and go entirely to the bar team." && src("app/_event-home/sections.tsx").includes('value === "Allowed" && <p'));
 }

@@ -16,7 +16,7 @@ import { packageDrinkCount } from "@/lib/event-diff";
 import { eventHome } from "@/lib/event-home-db";
 import { ALL_MONEY } from "@/lib/event-home";
 import { isServiceFeeEvent } from "@/lib/price-change";
-import { tipJarAnswer, tipJarLine } from "@/lib/tip-jar";
+import { clientTipJarLine, tipJarAnswer } from "@/lib/tip-jar";
 
 // The booking fields /chat takes as query params for intake.
 const INTAKE_PARAMS = [
@@ -144,7 +144,7 @@ export default async function ShortRedirectPage({
         noBarback={barbackStatus(data).notBooked}
         serviceFee={isServiceFeeEvent(data.booked_price, data)}
         home={home}
-        tipJar={tipJarLine(tipJarAnswer(data))}
+        tipJar={clientTipJarLine(tipJarAnswer(data))}
         // The booking holder sees that it is a surprise.
         badge={surpriseOn(data as EventSession) ? <p className="inline-block text-[11px] font-bold uppercase tracking-wide px-1.5 py-0.5 rounded bg-[#EDE3F5] text-[#5B3F7A]">{SURPRISE_LABEL}</p> : null}
         extra={planners ? <PlannersCard sessionId={sessionId} planners={planners.planners} pricingOn={planners.pricingOn} activity={planners.activity} /> : null}

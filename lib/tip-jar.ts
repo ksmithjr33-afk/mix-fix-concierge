@@ -38,6 +38,11 @@ export function tipJarLine(a: TipJarAnswer): string {
   return `Tip jar: ${tipJarValue(a)}`;
 }
 
+/** The client's and planner's line: nothing at all until someone answers (never "Not answered"). */
+export function clientTipJarLine(a: TipJarAnswer): string {
+  return a === null ? "" : tipJarLine(a);
+}
+
 /** Staff never see "Not answered": they see "Ask the team". */
 export function staffTipJarValue(a: TipJarAnswer): string {
   return a === null ? "Ask the team" : tipJarValue(a);
