@@ -7,7 +7,7 @@ import { parseEventDate } from "@/lib/event-date";
 import { ACCEPT_EXTRA_DRINKS, settleDrinkFlags, withTeamNotes } from "@/lib/team-notes";
 import { boClassicsNote, guardClassicsOnly } from "@/lib/bartender-only-drinks";
 import { guardMocktails, mocktailNotes, mocktailsAllowed } from "@/lib/mocktail-menu";
-import { cardPicks, DIVE_CARD_INCLUDED, diveSetMenuDrinks, hasDiveMenuCard, isDiveBarPackage } from "@/lib/dive-menu";
+import { cardPicks, DIVE_BY_HAND_FIELD, DIVE_CARD_INCLUDED, diveDrinksByHand, diveSetMenuDrinks, hasDiveMenuCard, isDiveBarPackage } from "@/lib/dive-menu";
 
 export type EventData = Record<string, unknown>;
 type Drink = Record<string, unknown>;
@@ -127,7 +127,7 @@ export function isPricedChange(c: FieldChange): boolean {
 }
 
 /** Fields that make up the drink menu. Inside the six day cutoff a change to them waits for an admin. */
-export const DRINK_FIELDS = ["signature_drinks", "dive_menu_requested", "dive_menu_card", "dive_set_menu"] as const;
+export const DRINK_FIELDS = ["signature_drinks", "dive_menu_requested", "dive_menu_card", "dive_set_menu", "dive_drinks_by_hand"] as const;
 
 export function isDrinkField(field: string): boolean {
   return field.startsWith("signature_drinks") || (DRINK_FIELDS as readonly string[]).includes(field);
@@ -165,6 +165,7 @@ const FIELD_LABELS: Record<string, string> = {
   event_name: "Event name",
   dive_menu_requested: "Dive Bar menu requested",
   dive_set_menu: "Dive Bar set menu",
+  dive_drinks_by_hand: "Dive Bar drinks set by our team",
   dive_menu_card: "Menu card",
   manager_request: "Manager request",
   additional_drinks: "Additional drinks",
@@ -598,7 +599,8 @@ interface DiveCardPlan {
  * picks on a card keeps the classics Dive Bar allows, three included, and any
  * past that (up to six) become a manager request exactly like extra signature
  * drinks on Full Bar. A card already holding extras keeps them. Turning the card
- * off brings the set menu back.
+ * off brings the set menu back. Drinks our team set by hand (dive_drinks_by_hand)
+ * stay as they are: a client drink or card change is refused like the set menu.
  */
 function planDiveCard(current: EventData, updates: EventData): DiveCardPlan {
   const had = hasDiveMenuCard(current);
@@ -606,6 +608,7 @@ function planDiveCard(current: EventData, updates: EventData): DiveCardPlan {
   const sent = Array.isArray(updates.signature_drinks) ? (updates.signature_drinks as Drink[]) : null;
   const touched = sent !== null || "dive_menu_card" in updates || "dive_menu_requested" in updates;
   const none: DiveCardPlan = { drinks: null, card: had, extras: [], refused: [], overMax: [], refusedSetMenu: false };
+  if (diveDrinksByHand(current)) return { ...none, refusedSetMenu: touched && (sent !== null || updates.dive_menu_card === true || updates.dive_menu_requested === true) };
   if (!asked) {
     if (had) return { ...none, drinks: diveSetMenuDrinks() as unknown as Drink[], card: false };
     return { ...none, refusedSetMenu: touched && (sent !== null || updates.dive_menu_requested === true) };
@@ -680,8 +683,17 @@ export function planUpdate(
   const nextPkg = "package" in updates ? updates.package : current.package;
   const staysDive = isDiveBarPackage(current.package) && isDiveBarPackage(nextPkg);
 
+  // Dive Bar drinks edited by hand by an admin or manager (lib/team/admin-drinks.ts):
+  // the drinks save like any package's, and the event is marked so nothing puts
+  // the set menu back. Only an admin edit can send the mark; clients never can.
+  const diveByHand = options.adminFields === true && staysDive && partial[DIVE_BY_HAND_FIELD] === true && Array.isArray(partial.signature_drinks);
+
   // Dive Bar: the set menu, or a menu card of classics the client picks.
-  const diveCard = staysDive ? planDiveCard(current, updates) : null;
+  const diveCard = staysDive && !diveByHand ? planDiveCard(current, updates) : null;
+  if (diveByHand) {
+    delete updates.dive_menu_card;
+    delete updates.dive_menu_requested;
+  }
   if (diveCard) {
     delete updates.signature_drinks;
     delete updates.dive_menu_card;
@@ -757,6 +769,11 @@ export function planUpdate(
     if (!sameValue(current[key], value)) changes.push({ field: key, old: current[key] ?? null, new: value });
   }
   if (newDrinks) changes.push(...diffDrinks(currentDrinks, newDrinks));
+  if (diveByHand && changes.some((c) => c.field.startsWith("signature_drinks"))) {
+    if (current[DIVE_BY_HAND_FIELD] !== true) changes.push({ field: DIVE_BY_HAND_FIELD, old: current[DIVE_BY_HAND_FIELD] ?? null, new: true });
+    if (current.dive_set_menu === true) changes.push({ field: "dive_set_menu", old: true, new: false });
+    if (current.dive_menu_card === true) changes.push({ field: "dive_menu_card", old: true, new: false });
+  }
   if (diveCard?.drinks) {
     changes.push(...diffDrinks(currentDrinks, diveCard.drinks));
     if (diveCard.card !== (current.dive_menu_card === true)) changes.push({ field: "dive_menu_card", old: current.dive_menu_card ?? null, new: diveCard.card });
@@ -781,6 +798,7 @@ export function planUpdate(
     cutoffChanges = [];
     kept.push({ field: "signature_drinks", old: current.signature_drinks ?? null, new: diveSetMenuDrinks() });
     if (current.dive_set_menu !== true) kept.push({ field: "dive_set_menu", old: current.dive_set_menu ?? null, new: true });
+    if (current[DIVE_BY_HAND_FIELD] === true) kept.push({ field: DIVE_BY_HAND_FIELD, old: true, new: false });
     keptRequests = keptRequests.filter((c) => !String(c.new).startsWith("Add drinks beyond"));
   } else if (enteringClassics && classicsRefused.length > 0 && kept.some((c) => c.field === "package")) {
     // Switching to the new Bartender Only takes the drinks that are not classics off with it, inside six days too.
@@ -793,6 +811,10 @@ export function planUpdate(
   if (isDiveBarPackage(current.package) && !isDiveBarPackage(nextPkg) && current.dive_menu_card === true && kept.some((c) => c.field === "package")) {
     // Leaving Dive Bar with a menu card: its classics stay as the drinks.
     kept.push({ field: "dive_menu_card", old: true, new: false });
+  }
+  if (isDiveBarPackage(current.package) && !isDiveBarPackage(nextPkg) && current[DIVE_BY_HAND_FIELD] === true && kept.some((c) => c.field === "package")) {
+    // Leaving Dive Bar with drinks set by hand: they stay, the mark comes off.
+    kept.push({ field: DIVE_BY_HAND_FIELD, old: true, new: false });
   }
 
   return {

@@ -48,6 +48,7 @@ import { bookedGuestCount } from "@/lib/booked-facts";
 import { autoSendOn, holdChange, listWouldChange } from "@/lib/client-list-db";
 import { bookingFill } from "@/lib/booking-webhook";
 import { syncDiveMenuPickup } from "@/lib/dive-menu-pickup-db";
+import { diveMenuSetMessage } from "@/lib/dive-menu";
 import { present, withBlankBookingFields } from "@/lib/blank";
 import { ACCEPT_EXTRA_DRINKS, EXTRA_DRINK_PRICE, clearUnconfirmed, hasRecipe, notFinalizedNote, unconfirmedDrinks, withTeamNotes } from "@/lib/team-notes";
 
@@ -253,6 +254,7 @@ export interface ApplyResult {
   // request (the database refused it). Nothing was saved.
   requestFailed: boolean;
   diveMenuSet: boolean; // drink changes on Dive Bar, which has a set menu, dropped
+  diveMenuMessage: string; // what the client hears when diveMenuSet: the set menu, or drinks our team set by hand
   diveCardRefused: string[]; // Dive Bar menu card picks that are not a classic Dive Bar allows, dropped
   diveCardOverMax: string[]; // Dive Bar menu card classics past the sixth, dropped
   classicsRefused: string[]; // the new Bartender Only: drinks sent that are not classics, left off
@@ -323,6 +325,7 @@ interface PreparedUpdate {
   bookedComputed: boolean;
   cutoffChanges: FieldChange[]; // drink changes inside the cutoff, for a request
   diveMenuSet: boolean;
+  diveMenuMessage: string;
   diveCardRefused: string[];
   diveCardOverMax: string[];
   classicsRefused: string[];
@@ -410,7 +413,7 @@ function prepareUpdate(
     }
   }
 
-  return { current, deadlines, applied, requests: plan.requests, next, price, booked, bookedComputed, cutoffChanges: plan.cutoffChanges, diveMenuSet: plan.diveMenuSet, diveCardRefused: plan.diveCardRefused, diveCardOverMax: plan.diveCardOverMax, classicsRefused: plan.classicsRefused };
+  return { current, deadlines, applied, requests: plan.requests, next, price, booked, bookedComputed, cutoffChanges: plan.cutoffChanges, diveMenuSet: plan.diveMenuSet, diveMenuMessage: diveMenuSetMessage(current), diveCardRefused: plan.diveCardRefused, diveCardOverMax: plan.diveCardOverMax, classicsRefused: plan.classicsRefused };
 }
 
 /** Arrive by before and after, as staff see it, when it moved. Null when it did not. */
@@ -528,6 +531,7 @@ export interface QuoteResult {
   price: PriceChange | null; // null when nothing priced changes
   listHold: boolean; // saving it will send it to an admin as a request: it changes the shopping list inside six days
   diveMenuSet: boolean;
+  diveMenuMessage: string;
   diveCardRefused: string[];
   diveCardOverMax: string[];
   classicsRefused: string[];
@@ -551,6 +555,7 @@ export async function quoteEventUpdate(
     price: prep.price,
     listHold,
     diveMenuSet: prep.diveMenuSet,
+    diveMenuMessage: prep.diveMenuMessage,
     diveCardRefused: prep.diveCardRefused,
     diveCardOverMax: prep.diveCardOverMax,
     classicsRefused: prep.classicsRefused,
@@ -620,6 +625,7 @@ export async function applyEventUpdate(
       needsQuote: null,
       requestFailed: false,
       diveMenuSet: prep.diveMenuSet,
+      diveMenuMessage: prep.diveMenuMessage,
       diveCardRefused: prep.diveCardRefused,
       diveCardOverMax: prep.diveCardOverMax,
       classicsRefused: prep.classicsRefused,

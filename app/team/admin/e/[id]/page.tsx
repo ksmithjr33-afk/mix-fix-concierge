@@ -53,6 +53,7 @@ import BusinessTab from "./business-tab";
 import { Details, DrinkSections } from "../../../e/[id]/event-details";
 import ChangeHistory from "./change-history";
 import DrinksEditor from "./drinks-editor";
+import type { DrinkTools } from "./order/order-sheet";
 import { clientListNow } from "@/lib/order-sheet-db";
 import { drinkChoices, drinkRows } from "@/lib/team/admin-drinks";
 import { menuPool } from "@/lib/menu-catalog";
@@ -378,20 +379,29 @@ async function AdminEventPage({
   // The client's list on the Client tab, with the Shopping list's Client buys hand edits on top.
   const clientNow = clientTab && !planning ? await clientListNow(id, ed).catch(() => null) : null;
   // The drinks editor: the Drinks card on Details and the Drinks block on the Shopping list tab.
+  // Dive Bar is edited by hand here too (admins and managers), with a required note.
   const pool = menuPool(ed.package, { pricingModel: session.pricing_model });
-  const drinksEditor =
-    !hidden && !planning ? (
-      <DrinksEditor
-        key={`${session.version}`}
-        sessionId={id}
-        version={session.version}
-        saved={drinkRows(ed.signature_drinks)}
-        choices={drinkChoices(ed.package, { pricingModel: session.pricing_model })}
-        included={packageDrinkCount(ed.package)}
-        canAdd={pool !== "set" && pool !== "none"}
-        note={pool === "set" ? "Dive Bar has its set menu." : pool === "none" ? "Beer and Wine has no signature drinks." : ""}
-      />
-    ) : null;
+  const editorProps = {
+    sessionId: id,
+    version: session.version,
+    saved: drinkRows(ed.signature_drinks),
+    choices: drinkChoices(ed.package, { pricingModel: session.pricing_model }),
+    included: packageDrinkCount(ed.package),
+    canAdd: pool !== "none",
+    note: pool === "none" ? "Beer and Wine has no signature drinks." : "",
+  };
+  const drinksEditor = !hidden && !planning ? <DrinksEditor key={`${session.version}`} {...editorProps} /> : null;
+  // Remove and Add a drink on the Shopping list's Cocktail Recipes.
+  const drinkTools: DrinkTools | null =
+    !hidden && !planning && pool !== "none"
+      ? {
+          sessionId: id,
+          version: session.version,
+          count: editorProps.saved.length,
+          needsNote: pool === "set",
+          add: <DrinksEditor key={`add-${session.version}`} {...editorProps} trigger="add" />,
+        }
+      : null;
 
   const panels: Record<ManagerTab, () => React.ReactNode> = {
     details: () => {
@@ -583,6 +593,8 @@ async function AdminEventPage({
         </Link>
       </div>
       <OrderSheet
+        key={`sheet-${session.version}`}
+        drinkTools={drinkTools}
         initial={sheet}
         timeZone={v.timeZone}
         costs={supplyCosts ? { cents: supplyCosts.cents, unmatched: supplyCosts.unmatched.length, byRef: Object.fromEntries(Object.entries(supplyCosts.byRef).map(([k, c]) => [k, c ? { cents: c.cents, unitCents: c.unitCents } : null])) } : null}

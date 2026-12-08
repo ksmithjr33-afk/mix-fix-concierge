@@ -31,7 +31,7 @@ import {
 import { UPDATE_OPENER } from "@/lib/update-mode-shared";
 import { deliverEventUpdates } from "@/lib/update-delivery";
 import { allowedMenus, createMenuFilter, type MenuKey } from "@/lib/menu-markers";
-import { applyDiveSetMenu, DIVE_CARD_MAX, DIVE_MENU_SET_MESSAGE } from "@/lib/dive-menu";
+import { applyDiveSetMenu, DIVE_CARD_MAX } from "@/lib/dive-menu";
 import { impliedLine, isServiceFeeEvent, money, paymentPhrase, toCount, type PriceChange } from "@/lib/price-change";
 import { balanceGap, knownBalance, paymentFollowUp, remainingBalanceLine, totalOnFile, withBalanceFollowUp, type Recorded } from "@/lib/balance";
 import { recordedPayments } from "@/lib/team/business-db";
@@ -306,7 +306,7 @@ function priceLines(p: PriceChange): string[] {
 function quoteToolResult(quote: QuoteResult | null, pending: PricePendingInfo | null = null): string {
   if (!quote) return "TOOL RESULT: This event could not be priced right now. Tell the client our team will confirm the price, and do not quote anything.";
   const parts: string[] = [];
-  if (quote.diveMenuSet) parts.push(`DRINK MENU SET, Dive Bar has a set menu and drinks cannot be changed. Say exactly: "${DIVE_MENU_SET_MESSAGE}"`);
+  if (quote.diveMenuSet) parts.push(`DRINK MENU SET, Dive Bar has a set menu and drinks cannot be changed. Say exactly: "${quote.diveMenuMessage}"`);
   parts.push(...diveCardLines(quote));
   if (quote.listHold) {
     parts.push(`REQUEST FOR APPROVAL, within 6 days of the event. This change would change the client's shopping list, so after they say yes it is sent to our team for approval instead of saving. Tell them that when you ask, and after update_event_data say exactly: "${CHANGE_REQUEST_MESSAGE}"`);
@@ -360,7 +360,7 @@ function updateToolResult(result: ApplyResult | null, recorded: Recorded | null 
     return `TOOL RESULT:\n\n${parts.join("\n\n")}`;
   }
   if (result.diveMenuSet) {
-    parts.push(`DRINK CHANGE NOT SAVED, Dive Bar has a set menu. Say exactly: "${DIVE_MENU_SET_MESSAGE}"`);
+    parts.push(`DRINK CHANGE NOT SAVED, Dive Bar has a set menu. Say exactly: "${result.diveMenuMessage}"`);
   }
   parts.push(...diveCardLines(result));
   if (result.requestFailed) {
@@ -673,7 +673,7 @@ async function updateModeResponse(session: SessionRow, messages: ChatMessage[], 
               text = lastQuote?.price
                 ? `${lastQuote.price.price_text} Should I make that change?`
                 : lastQuote?.diveMenuSet
-                  ? DIVE_MENU_SET_MESSAGE
+                  ? lastQuote.diveMenuMessage
                   : "Anything else you would like to change?";
             } else if (!lastApply) {
               text = "Sorry, that change did not go through. Our team will follow up with you.";
@@ -695,14 +695,14 @@ async function updateModeResponse(session: SessionRow, messages: ChatMessage[], 
                 ? "That is a Full Bar feature. Your menu card can have classics only. Anything else you would like to change?"
                 : `Your menu card can hold up to ${DIVE_CARD_MAX} classics. Anything else you would like to change?`;
             } else if (lastApply.rows.length === 0) {
-              text = lastApply.diveMenuSet ? DIVE_MENU_SET_MESSAGE : "That is already on file. Anything else you would like to change?";
+              text = lastApply.diveMenuSet ? lastApply.diveMenuMessage : "That is already on file. Anything else you would like to change?";
             } else {
               const saved = lastApply.rows.some((r) => r.applied)
                 ? lastApply.held
                   ? "Your other changes are saved."
                   : "That change is saved."
                 : "I have sent that to a manager who will reach out to you shortly.";
-              text = [lastApply.diveMenuSet ? DIVE_MENU_SET_MESSAGE : "", lastApply.held ? CHANGE_REQUEST_MESSAGE : "", saved, "Anything else you would like to change?"]
+              text = [lastApply.diveMenuSet ? lastApply.diveMenuMessage : "", lastApply.held ? CHANGE_REQUEST_MESSAGE : "", saved, "Anything else you would like to change?"]
                 .filter(Boolean)
                 .join(" ");
             }

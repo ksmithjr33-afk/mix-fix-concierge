@@ -153,7 +153,7 @@ const promptDive = buildUpdatePrompt(stored as never, 2, far);
 check("The update prompt says the Dive Bar menu is set", promptDive.includes("DIVE BAR SET MENU") && promptDive.includes(dive.DIVE_MENU_SET_MESSAGE));
 check("The update prompt for other packages has no set menu rule", !buildUpdatePrompt({ package: "Full Bar" } as never, 2, far).includes("DIVE BAR SET MENU"));
 check("The menu set message names the package", dive.DIVE_MENU_SET_MESSAGE.startsWith("Your drink menu is set for the Dive Bar package"));
-check("The chat route answers with the menu set message", (chat.match(/DIVE_MENU_SET_MESSAGE/g) ?? []).length >= 5);
+check("The chat route answers with the menu set message (or the set by our team line)", (chat.match(/diveMenuMessage/g) ?? []).length >= 5 && dive.diveMenuSetMessage({ package: "Dive Bar" }) === dive.DIVE_MENU_SET_MESSAGE);
 
 // ----- GHL lists and the designer brief -----
 console.log = () => {};

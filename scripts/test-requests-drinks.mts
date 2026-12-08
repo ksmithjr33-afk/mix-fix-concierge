@@ -58,6 +58,10 @@ const actions = await import("../lib/client-list-actions.ts");
 const home = await import("../lib/event-home-db.ts");
 const team = await import("../lib/team/team-chat.ts");
 const time = await import("../lib/team/time.ts");
+const diveMenu = await import("../lib/dive-menu.ts");
+const diff = await import("../lib/event-diff.ts");
+const updates = await import("../lib/event-updates.ts");
+const updatePrompt = await import("../lib/update-prompt.ts");
 
 let failed = 0;
 let total = 0;
@@ -310,9 +314,112 @@ reset();
   check("Team mode: more than 3 extra drinks needs a reason", refused.kind === "refused");
 }
 
+// ===== Remove a drink, right on Cocktail Recipes (no replacement, down to zero) =====
+{
+  const SOUR = { name: "Whiskey Sour", base_spirit: "whiskey", ingredients: ["2 oz whiskey", "1 oz lemon juice", "0.75 oz simple syrup"], garnish: "cherry" };
+  const PALOMA = { name: "Paloma", base_spirit: "tequila", ingredients: ["2 oz tequila", "0.5 oz lime juice", "Top with grapefruit soda"], garnish: "lime" };
+  reset({ signature_drinks: [MULE, SOUR, PALOMA] });
+  const before = sheet.calculatedLines(session().event_data as never).map((l) => JSON.stringify(l).toLowerCase()).join(" ");
+  const one = await saveDrinks([{ keep: 0 }, { keep: 2 }], { mode: "keep" });
+  const names = (session().event_data.signature_drinks as { name: string }[]).map((d) => d.name);
+  check("Remove takes one drink off with no replacement", one.ok && names.join(",") === "Pomegranate Mule,Paloma", JSON.stringify(one) + " " + names.join(","));
+  check("  the total does not change", Number(session().booked_price?.total) === 1900);
+  const after = sheet.calculatedLines(session().event_data as never).map((l) => JSON.stringify(l).toLowerCase()).join(" ");
+  check("  the shopping list recalculates: the Whiskey Sour's whiskey is gone", before.includes("whiskey") && !after.includes("whiskey"));
+  check("  the bartender recipes follow", sheet.recipes(session().event_data as never).map((r) => r.name).join(",") === "Pomegranate Mule,Paloma");
+  await saveDrinks([{ keep: 1 }], { mode: "keep" });
+  const zero = await saveDrinks([], { mode: "keep" });
+  check("Removing is allowed down to zero drinks", zero.ok && Array.isArray(session().event_data.signature_drinks) && (session().event_data.signature_drinks as unknown[]).length === 0, JSON.stringify(zero) + JSON.stringify(session().event_data.signature_drinks));
+  check("  no recipes left on the sheet", sheet.recipes(session().event_data as never).length === 0);
+  check("  the client list follows (no ginger beer, no tequila)", !sheet.calculatedLines(session().event_data as never).some((l) => /ginger beer|tequila/i.test(JSON.stringify(l))));
+  check("  nothing texted to the client", !calls.some((c) => c.body.phone === "+12145550199"));
+  const empty = drinks.cleanAdminDrinks({ drinks: [] }, "Full Bar", {}, [MULE]);
+  check("The drinks check never asks for a replacement on Remove", empty.ok);
+  const editor = src("app/team/admin/e/[id]/drinks-editor.tsx");
+  check("The drinks editor's Remove only filters the list (no replacement row)", editor.includes("onClick={() => setItems((l) => l.filter((_, j) => j !== i))}"));
+  const sheetSrc = src("app/team/admin/e/[id]/order/order-sheet.tsx");
+  check("Cocktail Recipes: Remove sits next to Edit recipe on every drink", /Edit recipe[\s\S]{0,200}<RemoveDrink /.test(sheetSrc));
+  check("  one confirm: Remove [drink] from this event?", editor.includes("Remove {name} from this event?"));
+  check("  Add a drink at the bottom opens the drinks editor's picker", sheetSrc.includes("{drinkTools.add}") && editor.includes('trigger === "add"') && editor.includes("Add a drink"));
+  check("  the section shows with no drinks, so Add a drink is there at zero", sheetSrc.includes("view.recipes.length === 0 && !drinkTools"));
+  const page = src("app/team/admin/e/[id]/page.tsx");
+  check("  the sheet reloads after a save (keyed by version)", page.includes("key={`sheet-${session.version}`}") && page.includes("drinkTools={drinkTools}"));
+}
+
+// ===== Dive Bar: admins and managers edit the set menu, with a note =====
+{
+  const SET = diveMenu.diveSetMenuDrinks();
+  const resetDive = () => {
+    reset({ package: "Dive Bar", signature_drinks: SET, dive_set_menu: true });
+  };
+  resetDive();
+  const noNote = await saveDrinks([{ keep: 0 }, { keep: 1 }, { keep: 2 }], { mode: "keep" }, "", manager);
+  check("Dive Bar: changing the set menu without a note is refused (a warning, not a hard refusal)", !noNote.ok && (noNote.ok ? "" : noNote.error).includes(drinks.NOTE_NEEDED), JSON.stringify(noNote));
+  const off = await saveDrinks([{ keep: 0 }, { keep: 1 }, { keep: 2 }], { mode: "keep" }, "Client does not want the Lemon Drop or the Mule", manager);
+  const ed = session().event_data;
+  check("  a manager removes set menu drinks with a note", off.ok && (ed.signature_drinks as unknown[]).length === 3, JSON.stringify(off));
+  check("  marked set by hand, no longer the set menu", ed.dive_drinks_by_hand === true && ed.dive_set_menu === false, JSON.stringify({ h: ed.dive_drinks_by_hand, s: ed.dive_set_menu }));
+  check("  the note is saved as a team note", String(ed.team_notes ?? "").includes("Drinks: Client does not want the Lemon Drop or the Mule"));
+
+  for (const [mode, expect] of [["engine", 1950], ["keep", 1900], ["manual", 1960]] as const) {
+    resetDive();
+    const r = await saveDrinks([0, 1, 2, 3, 4].map((keep) => ({ keep })).concat([{ key: "craft:Poison Apple" } as never]), { mode, total: mode === "manual" ? 1960 : undefined }, "Agreed by phone", admin);
+    check(`Dive Bar: a craft drink added, price "${mode}": total ${expect}`, r.ok && Number(session().booked_price?.total) === expect, JSON.stringify(r) + " total " + session().booked_price?.total);
+  }
+  const prev = await editDb.previewAdminEdit("s1", { signature_drinks: { drinks: [0, 1, 2, 3, 4, 5].map((keep) => ({ keep })).concat([{ key: "classic:Paloma" } as never]), note: "x" } });
+  check("  adding a drink shows the price choice (priced)", prev.ok && prev.preview.priced, JSON.stringify(prev));
+
+  resetDive();
+  const classic = await saveDrinks([{ keep: 0 }, { key: "classic:Paloma" }], { mode: "keep" }, "Swap for a Paloma", admin);
+  check("Dive Bar: a classic can go on too", classic.ok && (session().event_data.signature_drinks as { name: string }[]).map((d) => d.name).join(",") === "Margarita,Paloma", JSON.stringify(classic));
+  check("  the shopping list follows the drinks, not the well", sheet.recipes(session().event_data as never).map((r) => r.name).join(",") === "Margarita,Paloma");
+  const custom = drinks.cleanAdminDrinks({ drinks: [{ name: "House Thing", ingredients: "2 oz vodka" }], note: "x" }, "Dive Bar", {}, SET);
+  const mocktail = drinks.cleanAdminDrinks({ drinks: [{ key: drinks.MOCKTAIL_KEY }], note: "x" }, "Dive Bar", {}, SET);
+  check("  only the classics or the craft menu: a custom drink and the mocktail spot are refused", !custom.ok && !mocktail.ok);
+  const choices = drinks.drinkChoices("Dive Bar");
+  check("  the picker offers the craft menu and the classics, each with the note warning", choices.some((c) => c.key.startsWith("craft:")) && choices.some((c) => c.key.startsWith("classic:")) && choices.every((c) => c.warn === drinks.DIVE_SET_MENU_CHANGE));
+
+  // A later recalculation never puts the set menu back.
+  const far = diff.computeDeadlines(DATE, new Date());
+  const handEd = session().event_data as never;
+  const guests = diff.planUpdate(handEd, { guest_count: 150 }, { deadlines: far });
+  check("Set by hand: a later change keeps the drinks (no set menu back)", !(guests.applied?.changes ?? []).some((c) => diff.isDrinkField(c.field)) && (guests.next.signature_drinks as { name: string }[]).map((d) => d.name).join(",") === "Margarita,Paloma");
+  const cardOff = diff.planUpdate(handEd, { dive_menu_card: false }, { deadlines: far });
+  check("  turning a menu card off does not bring the set menu back", !(cardOff.applied?.changes ?? []).some((c) => diff.isDrinkField(c.field)));
+  const clientSwap = diff.planUpdate(handEd, { signature_drinks: SET }, { deadlines: far });
+  check("  the client still cannot change the drinks themselves", clientSwap.diveMenuSet && !(clientSwap.applied?.changes ?? []).some((c) => diff.isDrinkField(c.field)));
+  const clientCard = diff.planUpdate(handEd, { dive_menu_card: true, signature_drinks: [SET[0]] }, { deadlines: far });
+  check("  or ask for a menu card over them", clientCard.diveMenuSet && !(clientCard.applied?.changes ?? []).some((c) => diff.isDrinkField(c.field)));
+  const sneak = diff.planUpdate({ package: "Dive Bar", dive_set_menu: true, event_date: DATE, signature_drinks: SET } as never, { signature_drinks: [SET[0]], dive_drinks_by_hand: true }, { deadlines: far });
+  check("  a client update cannot send the by hand mark", sneak.diveMenuSet && !(sneak.applied?.changes ?? []).length);
+  const q = await updates.quoteEventUpdate("s1", { signature_drinks: SET });
+  check("  the concierge tells the client our team set the menu", !!q?.diveMenuSet && q.diveMenuMessage === diveMenu.DIVE_MENU_BY_TEAM_MESSAGE, JSON.stringify(q?.diveMenuMessage));
+  check("  update mode prompt: menu set by our team, no menu card offered", src("lib/update-prompt.ts").includes("DIVE BAR MENU SET BY OUR TEAM") && src("lib/update-prompt.ts").includes("diveDrinksByHand(eventData)"));
+  check("  a set menu event still hears the set menu line", diveMenu.diveMenuSetMessage({ package: "Dive Bar", dive_set_menu: true }) === diveMenu.DIVE_MENU_SET_MESSAGE);
+  const again = await saveDrinks([{ keep: 0 }, { keep: 1 }, { key: "craft:Poison Apple" }], { mode: "keep" }, "One more", admin);
+  check("  an admin can edit it again", again.ok && (session().event_data.signature_drinks as unknown[]).length === 3, JSON.stringify(again));
+  const leave = diff.planUpdate(session().event_data as never, { package: "Full Bar" }, { deadlines: far });
+  check("  leaving Dive Bar keeps the drinks and takes the mark off", leave.next.dive_drinks_by_hand === false && (leave.next.signature_drinks as unknown[]).length === 3);
+  void updatePrompt;
+}
+
+// ===== Hard refusals that stay =====
+{
+  const boCraft = drinks.cleanAdminDrinks({ drinks: [{ key: "craft:Poison Apple" }], note: "client asked" }, "Bartender Only", { pricingModel: "service_fee" }, []);
+  check("Bartender Only classics only: still refused, even with a note", !boCraft.ok);
+  const boMock = drinks.cleanAdminDrinks({ drinks: [{ key: drinks.MOCKTAIL_KEY }], note: "client asked" }, "Bartender Only", { pricingModel: "service_fee" }, []);
+  check("  no mocktails on Bartender Only, even with a note", !boMock.ok);
+  const recipe = drinks.cleanAdminDrinks({ drinks: [{ name: "Virgin Mule", ingredients: "ginger beer, lime", is_mocktail: true }], note: "client asked" }, "Full Bar", {}, []);
+  check("No mocktail recipes: still refused, even with a note", !recipe.ok);
+  reset({ package: "Bartender Only" });
+  db.sessions[0].pricing_model = "service_fee";
+  const wedding = editDb.bartenderOnlyWedding({ event_type: "Wedding" }, session() as never);
+  check("Bartender Only is not for weddings: still refused", !!wedding);
+}
+
 // ===== Screen text and privacy =====
 {
-  const files = ["app/team/admin/e/[id]/request-card.tsx", "app/team/admin/e/[id]/drinks-editor.tsx", "lib/client-requests.ts", "lib/team/team-chat.ts", "lib/team/admin-drinks.ts"];
+  const files = ["app/team/admin/e/[id]/request-card.tsx", "app/team/admin/e/[id]/drinks-editor.tsx", "lib/client-requests.ts", "lib/team/team-chat.ts", "lib/team/admin-drinks.ts", "lib/dive-menu.ts"];
   const strings = files.flatMap((f) => (src(f).match(/>[^<>{}]*[A-Za-z][^<>{}]*</g) ?? []).concat(src(f).match(/"[A-Z][^"]{8,}"/g) ?? []));
   const hyph = strings.filter((s) => /[A-Za-z]-[A-Za-z]/.test(s) && !/https?:|data-|aria-|-\[|text-|bg-|px-|py-|Content-Type/.test(s));
   check("No hyphens in screen text", hyph.length === 0, hyph.slice(0, 5).join(" | "));

@@ -7,10 +7,14 @@
 //
 // Hard refusals, as the code already refuses them:
 //   the new Bartender Only is the classics only (no craft drink, no custom drink),
-//   Dive Bar keeps its set menu (no drinks to pick here),
+//   Bartender Only is not for weddings (lib/team/admin-edit-db.ts),
 //   Beer and Wine has no signature drinks,
 //   no mocktail recipe is ever written (a mocktail is the "options coming" spot).
 // Warnings that need a note (saved as a team note):
+//   any change to a Dive Bar event's drinks (the set menu): set menu drinks can
+//   come off, and drinks from the classics or the craft menu can go on. The
+//   event is marked dive_drinks_by_hand, so nothing puts the set menu back.
+//   Clients still cannot change Dive Bar drinks (lib/event-diff.ts),
 //   a classic on Essentials (the specialty menu only),
 //   a mocktail on a package without mocktails,
 //   more than 3 drinks past the package count.
@@ -20,6 +24,7 @@ import { drinkLimits, drinksFor, classicDrinks, craftDrinks, menuPool, allowsMoc
 import { followupDrink, isMocktail, isMocktailFollowup, MOCKTAIL_FOLLOWUP_NAME } from "@/lib/mocktail-menu";
 import { packageDrinkCount } from "@/lib/event-diff";
 import { ACCEPT_EXTRA_DRINKS } from "@/lib/team-notes";
+import { DIVE_BY_HAND_FIELD } from "@/lib/dive-menu";
 
 export const DRINKS_FIELD = "signature_drinks";
 export const MOCKTAIL_KEY = "mocktail:followup";
@@ -55,9 +60,13 @@ export function drinkRows(saved: unknown): { name: string; recipe: string; mockt
   });
 }
 
-/** The choices for the picker: the package's menu, plus the classics on Essentials (a warning), plus the mocktail spot. */
+/** The drinks an admin can put on a Dive Bar event by hand: the craft menu and the classics. */
+const diveByHandDrinks = () => [...craftDrinks(), ...classicDrinks()];
+
+/** The choices for the picker: the package's menu, plus the classics on Essentials (a warning), plus the mocktail spot. Dive Bar: the craft menu and the classics, each a warning. */
 export function drinkChoices(pkg: unknown, opt: ModelOpt = {}): { key: string; name: string; group: string; ingredients: string; warn: string }[] {
   const pool = menuPool(pkg, opt);
+  if (pool === "set") return diveByHandDrinks().map((d) => ({ key: d.key, name: d.name, group: d.group, ingredients: d.ingredients.join(", "), warn: DIVE_SET_MENU_CHANGE }));
   const out = drinksFor(pkg, opt).map((d) => ({ key: d.key, name: d.name, group: d.group, ingredients: d.ingredients.join(", "), warn: "" }));
   if (pool === "craft") for (const d of classicDrinks()) out.push({ key: d.key, name: d.name, group: d.group, ingredients: d.ingredients.join(", "), warn: CLASSIC_ON_ESSENTIALS });
   if (pool === "craft" || pool === "craft_classics") {
@@ -70,6 +79,8 @@ export const CLASSIC_ON_ESSENTIALS = "Essentials is the specialty menu only. A c
 export const MOCKTAIL_NOT_INCLUDED = "This package does not include mocktails. A mocktail needs a note.";
 export const OVER_EXTRA_LIMIT = `More than ${EXTRA_DRINK_LIMIT} drinks past the package count. That needs a note.`;
 export const NOTE_NEEDED = "Add a note saying why, then save again.";
+export const DIVE_SET_MENU_CHANGE = "Dive Bar has a set menu. Changing its drinks needs a note.";
+export const DIVE_ONLY_MENU = "On Dive Bar, add a drink from the classics or the craft menu.";
 
 /**
  * The drinks the admin saved, checked. Saved drinks (keep) stay exactly as they
@@ -82,12 +93,13 @@ export function cleanAdminDrinks(raw: unknown, pkg: unknown, opt: ModelOpt, save
   const list = Array.isArray(input.drinks) ? input.drinks : null;
   if (!list) return { ok: false, error: "Nothing to save." };
   const pool = menuPool(pkg, opt);
-  if (pool === "set") return { ok: false, error: "Dive Bar has its set menu. Change the menu card on the client's page or change the package." };
   if (pool === "none") return { ok: false, error: "Beer and Wine has no signature drinks." };
   const current = Array.isArray(saved) ? (saved as unknown[]) : [];
   const catalog = new Map([...craftDrinks(), ...classicDrinks()].map((d) => [d.key, d]));
-  const allowed = new Set(drinksFor(pkg, opt).map((d) => d.key));
+  const dive = pool === "set";
+  const allowed = new Set((dive ? diveByHandDrinks() : drinksFor(pkg, opt)).map((d) => d.key));
   const warnings = new Set<string>();
+  if (dive) warnings.add(DIVE_SET_MENU_CHANGE);
   const out: unknown[] = [];
 
   for (const d of list) {
@@ -99,6 +111,7 @@ export function cleanAdminDrinks(raw: unknown, pkg: unknown, opt: ModelOpt, save
     }
     const key = str(d?.key);
     if (key === MOCKTAIL_KEY) {
+      if (dive) return { ok: false, error: DIVE_ONLY_MENU };
       if (pool === "classics") return { ok: false, error: "Bartender Only covers the classics only: no mocktails." };
       if (!allowsMocktails(pkg, opt)) warnings.add(MOCKTAIL_NOT_INCLUDED);
       out.push(followupDrink());
@@ -116,6 +129,7 @@ export function cleanAdminDrinks(raw: unknown, pkg: unknown, opt: ModelOpt, save
       continue;
     }
     // A custom drink with its exact recipe.
+    if (dive) return { ok: false, error: DIVE_ONLY_MENU };
     if (pool === "classics") return { ok: false, error: "Bartender Only covers the classics only: no custom drinks." };
     if (d?.is_mocktail) return { ok: false, error: `No mocktail recipes: pick "${MOCKTAIL_FOLLOWUP_NAME}" and our team sends options.` };
     const name = str(d?.name);
@@ -133,5 +147,6 @@ export function cleanAdminDrinks(raw: unknown, pkg: unknown, opt: ModelOpt, save
   const extras = Math.max(0, out.length - Math.max(included, current.length));
   const partial: Record<string, unknown> = { [DRINKS_FIELD]: out };
   if (extras > 0) partial[ACCEPT_EXTRA_DRINKS] = true;
+  if (dive) partial[DIVE_BY_HAND_FIELD] = true;
   return { ok: true, partial, warnings: w, extras, note };
 }

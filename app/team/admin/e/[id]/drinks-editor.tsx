@@ -5,6 +5,9 @@
 // through /api/team/admin/event-edit like every Details edit, with the usual
 // price choice when the list grows past what the event has ($50 each), and a
 // required note when a warning applies (lib/team/admin-drinks.ts).
+// Remove never asks for a replacement: the list can go down to no drinks.
+// The Shopping list's Cocktail Recipes section uses this editor's "Add a drink"
+// (trigger "add") and RemoveDrink below, next to each recipe's Edit recipe.
 
 import { useState } from "react";
 import { useRouter } from "next/navigation";
@@ -33,6 +36,7 @@ export default function DrinksEditor({
   included,
   canAdd,
   note: blockNote = "",
+  trigger = "edit",
 }: {
   sessionId: string;
   version: number;
@@ -41,6 +45,7 @@ export default function DrinksEditor({
   included: number;
   canAdd: boolean; // false on Dive Bar, Beer and Wine
   note?: string; // why drinks cannot be changed here, when canAdd is false
+  trigger?: "edit" | "add"; // "add": an "Add a drink" link that opens with a new drink to pick
 }) {
   const router = useRouter();
   const start = (): Item[] => saved.map((d, i) => ({ kind: "keep", keep: i, name: d.name, recipe: d.recipe }));
@@ -116,7 +121,11 @@ export default function DrinksEditor({
   if (!open) {
     return (
       <div className="flex flex-wrap items-center gap-2">
-        {canAdd ? (
+        {canAdd && trigger === "add" ? (
+          <button type="button" onClick={() => { reset(); setItems([...start(), { kind: "menu", key: "" }]); setDone(""); setOpen(true); }} className="min-h-[36px] font-sans text-[13px] text-[#9A7049] underline" data-add-drink>
+            Add a drink
+          </button>
+        ) : canAdd ? (
           <button type="button" onClick={() => { reset(); setDone(""); setOpen(true); }} className="inline-flex min-h-[44px] items-center rounded-lg px-2 text-sm font-medium text-[#9A7049] hover:bg-[#EDE6DF]" aria-label="Edit drinks">
             Edit
           </button>
@@ -221,6 +230,84 @@ export default function DrinksEditor({
           </button>
         )}
         <button type="button" onClick={() => { reset(); setOpen(false); }} className="text-sm text-[#6B5D52] underline">
+          Cancel
+        </button>
+      </div>
+    </div>
+  );
+}
+
+/**
+ * "Remove" next to a drink's Edit recipe on the Shopping list: one confirm, no
+ * replacement, down to no drinks. Saves the same way as the drinks editor (the
+ * other drinks kept as they are), so the shopping list, the client's list and
+ * the bartender recipes recalculate. Dive Bar needs a note (its set menu).
+ */
+export function RemoveDrink({ sessionId, version, index, count, name, needsNote }: { sessionId: string; version: number; index: number; count: number; name: string; needsNote: boolean }) {
+  const router = useRouter();
+  const [open, setOpen] = useState(false);
+  const [note, setNote] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState("");
+  const [preview, setPreview] = useState<Preview | null>(null);
+  const [sendList, setSendList] = useState(true);
+  const drinks = Array.from({ length: count }, (_, i) => i).filter((i) => i !== index).map((keep) => ({ keep }));
+
+  const post = async (body: Record<string, unknown>) => {
+    const res = await fetch("/api/team/admin/event-edit", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ sessionId, ...body }) });
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok) throw new Error(data.error ?? "Could not remove.");
+    return data;
+  };
+  const start = async () => {
+    setOpen(true);
+    setError("");
+    setPreview(null);
+    try {
+      // What the removal changes on the client's list. The note is only checked here, never saved.
+      const data = await post({ changes: { signature_drinks: { drinks, note: needsNote ? "preview" : "" } }, preview: true });
+      setPreview(data.preview as Preview);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Could not remove.");
+    }
+  };
+  const remove = async () => {
+    setBusy(true);
+    setError("");
+    try {
+      await post({ version, changes: { signature_drinks: { drinks, note } }, price: { mode: "keep", total: "" }, sendList });
+      setOpen(false);
+      router.refresh();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Could not remove.");
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  if (!open) {
+    return (
+      <button type="button" onClick={start} className="ml-2 font-sans text-[12px] text-[#A0412D] hover:underline print:hidden" data-remove-drink>
+        Remove
+      </button>
+    );
+  }
+  return (
+    <div className="my-2 space-y-2 rounded-lg border border-[#C9C9C9] bg-[#FAFAFA] p-3 font-sans text-[14px] print:hidden" data-remove-confirm>
+      <p className="font-medium text-[#2C2420]">Remove {name} from this event?</p>
+      {needsNote && (
+        <div className="space-y-1 rounded-lg border border-[#E3C9A0] bg-[#FFF8EC] px-3 py-2">
+          <p className="text-sm text-[#2C2420]">Dive Bar has a set menu. Changing its drinks needs a note.</p>
+          <textarea className={editInput} rows={2} placeholder="Note (required): why, and what was agreed" value={note} onChange={(e) => setNote(e.target.value)} aria-label="Note" />
+        </div>
+      )}
+      {preview?.listChanges && <ListFieldset preview={preview} sendList={sendList} setSendList={setSendList} />}
+      {error && <p className="text-sm text-[#A0412D]">{error}</p>}
+      <div className="flex gap-3">
+        <button type="button" disabled={busy || (needsNote && !note.trim())} onClick={remove} className="rounded-md bg-[#A0412D] px-3 py-1.5 text-white disabled:opacity-40">
+          {busy ? "Removing..." : "Remove"}
+        </button>
+        <button type="button" disabled={busy} onClick={() => setOpen(false)} className="underline">
           Cancel
         </button>
       </div>

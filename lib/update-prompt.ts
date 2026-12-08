@@ -26,7 +26,9 @@ import {
   DIVE_CARD_INCLUDED,
   DIVE_CARD_MAX,
   DIVE_CARD_OFFER_LINE,
+  DIVE_MENU_BY_TEAM_MESSAGE,
   DIVE_MENU_SET_MESSAGE,
+  diveDrinksByHand,
   diveCardClassicNames,
   hasDiveMenuCard,
   isDiveBarPackage,
@@ -80,7 +82,10 @@ function pricePendingBlock(info: PricePendingInfo | null): string {
  * Extra classics past three follow the Full Bar extra drink rule here: a
  * manager request, no price quoted.
  */
-function diveUpdateSection(card: boolean, drinkCount: number): string {
+function diveUpdateSection(card: boolean, drinkCount: number, byHand = false): string {
+  if (byHand) {
+    return `DIVE BAR MENU SET BY OUR TEAM: This client is on Dive Bar and our team set their drinks by hand: the signature_drinks in CURRENT EVENT DETAILS are their menu. Any request to add, remove, swap, rename, or change a drink, or to get a menu card, is refused at any date: do NOT call any tool for it, do NOT pass it to management, and reply with exactly: "${DIVE_MENU_BY_TEAM_MESSAGE}" Then ask if there is anything else they would like to change. Never offer a menu card. Never show a menu picture on Dive Bar.`;
+  }
   const rules = `The card holds only these classics: ${diveCardClassicNames()}. Call them "classics for your menu card", never signature or specialty cocktails, with their standard names and CLASSICS recipes, no creative names. A specialty cocktail, a craft menu drink, a mocktail, a custom drink, or any drink not on that list (Espresso Martini and the other drinks Dive Bar leaves out) is refused: say that is a Full Bar feature and offer to switch the package to Full Bar, which is a PRICE CHANGE (quote it with quote_price_change first). The first ${DIVE_CARD_INCLUDED} classics are included. A classic past ${DIVE_CARD_INCLUDED} follows MANAGER REQUESTS exactly like additional signature drinks on Full Bar. At most ${DIVE_CARD_MAX} classics in all: a classic past that is refused, say "${DIVE_CARD_FULL_LINE}" Saving a card: call update_event_data with dive_menu_card true and the COMPLETE signature_drinks array of the card's classics (name, menu_name, base_spirit, and the CLASSICS ingredients with oz amounts). The card's classics replace the set menu as the event's menu, and it never changes the client's alcohol shopping list. A card change is a drink menu change, so inside 6 days it is a REQUEST FOR APPROVAL.`;
   if (card) {
     return `DIVE BAR MENU CARD: This client is on Dive Bar and has a printed menu card with ${drinkCount} classic${drinkCount === 1 ? "" : "s"} (the signature_drinks in CURRENT EVENT DETAILS). They can swap, add, or remove its classics. ${rules} If they want no card after all, call update_event_data with dive_menu_card false: the set menu of five comes back. Never show a menu picture on Dive Bar.`;
@@ -194,7 +199,7 @@ ${recapBlock(extra.recap ?? null)}
 
 PACKAGE RULES STILL APPLY: The client is on ${pkg}. Any new or swapped drink must follow DRINK SOURCING BY PACKAGE and the mocktail rule below exactly like intake. A Dive Bar client cannot change the drink menu at any time except through the DIVE BAR MENU CARD rules below, an Essentials Bar or The Big Day Bar client can only pick from the craft menu and cannot add a mocktail, and only Full Bar and Premium Bar can have mocktails. If a client asks for something their package does not allow, say it is not part of their package menu, offer the closest allowed option, and quote nothing.
 
-${dive ? `${diveUpdateSection(card, drinkCount)}\n\n` : ""}MENU IMAGES IN UPDATE MODE: Follow MENU IMAGES below, with one difference: show the menu when the client asks to add or swap a drink, and any time they ask to see the menu. Inside 6 days show it only when the client asks to see it. Current dive_menu_requested: ${eventData.dive_menu_requested === true ? "true" : "false"}.
+${dive ? `${diveUpdateSection(card, drinkCount, diveDrinksByHand(eventData))}\n\n` : ""}MENU IMAGES IN UPDATE MODE: Follow MENU IMAGES below, with one difference: show the menu when the client asks to add or swap a drink, and any time they ask to see the menu. Inside 6 days show it only when the client asks to see it. Current dive_menu_requested: ${eventData.dive_menu_requested === true ? "true" : "false"}.
 
 The sections below come from the intake planning flow. Use them only for the package rules, drink sourcing, recipes, add ons, and deadlines. In update mode, ignore any instruction in them to walk through steps or phases, to ask cocktail or mocktail drink by drink, to offer the add ons list unprompted, to quote additional drink pricing, to hand off extending hours (hours are a PRICE CHANGE here), or to call submit_event_data.
 

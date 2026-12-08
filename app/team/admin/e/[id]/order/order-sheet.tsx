@@ -9,6 +9,7 @@ import { SyrupBody, SYRUP_TITLE } from "../../../../syrup-recipes";
 import type { SheetView } from "@/lib/order-sheet-db";
 import type { AdminLineAnswers } from "@/lib/team/staff-list";
 import { timeLabel } from "@/lib/team/clock-label";
+import { RemoveDrink } from "../drinks-editor";
 
 // The order sheet as Isabel's Word docs read: a plain white page, Arial, a
 // bulleted list under each heading, one line per item, store highlights, the
@@ -735,15 +736,31 @@ function RecipeEditor({ r, call, onClose }: { r: SheetRecipe; call: Call; onClos
   );
 }
 
-function Recipes({ view, call, onSaved }: { view: SheetView; call: Call; onSaved: () => void }) {
+/**
+ * The drinks tools on Cocktail Recipes: Remove next to each Edit recipe, and
+ * Add a drink at the bottom (the drinks editor's picker). Set by the event page
+ * when the drinks can be edited; the recipes follow the saved drinks in order.
+ */
+export interface DrinkTools {
+  sessionId: string;
+  version: number;
+  count: number; // the saved drinks
+  needsNote: boolean; // Dive Bar: a change to its set menu needs a note
+  add: React.ReactNode; // the drinks editor opened on a new drink
+}
+
+function Recipes({ view, call, onSaved, drinkTools = null }: { view: SheetView; call: Call; onSaved: () => void; drinkTools?: DrinkTools | null }) {
   const [editing, setEditing] = useState<string | null>(null);
-  if (view.recipes.length === 0) return null;
+  if (view.recipes.length === 0 && !drinkTools) return null;
+  // Remove only when every recipe lines up with a saved drink.
+  const canRemove = !!drinkTools && drinkTools.count === view.recipes.length;
   return (
     <section className="mt-4">
       <h2 className="font-bold">COCKTAIL RECIPES</h2>
+      {view.recipes.length === 0 && <p className="mt-2 font-sans text-[14px] text-[#555] print:hidden">No drinks on this event.</p>}
       {view.recipes.map((r, i) => (
         <div key={`${r.key}-${i}`} className="mt-3">
-          <p>
+          <div>
             <span className="doc-mark print-exact font-bold" style={{ background: RECIPE_GREEN, ...exact }}>
               {r.name}
               {r.mocktail ? " (Mocktail)" : ""}
@@ -767,7 +784,10 @@ function Recipes({ view, call, onSaved }: { view: SheetView; call: Call; onSaved
                 Edit recipe
               </button>
             )}
-          </p>
+            {canRemove && editing !== r.key && drinkTools && (
+              <RemoveDrink sessionId={drinkTools.sessionId} version={drinkTools.version} index={i} count={drinkTools.count} name={r.name} needsNote={drinkTools.needsNote} />
+            )}
+          </div>
           {editing === r.key ? (
             <RecipeEditor
               r={r}
@@ -793,6 +813,7 @@ function Recipes({ view, call, onSaved }: { view: SheetView; call: Call; onSaved
           )}
         </div>
       ))}
+      {drinkTools && <div className="mt-3 print:hidden">{drinkTools.add}</div>}
     </section>
   );
 }
@@ -918,7 +939,7 @@ const page = "doc-page mx-auto w-full max-w-[8.5in] px-4 py-6 sm:px-[0.9in] sm:p
 /** Supply costs on the Shopping list: admins only. The server sends null to managers. */
 export type SheetCosts = { cents: number; unmatched: number; byRef: Record<string, { cents: number; unitCents: number } | null> };
 
-export default function OrderSheet({ initial, timeZone, costs = null, paid = null }: { initial: SheetView; timeZone: string; title?: string; costs?: SheetCosts | null; paid?: Record<string, number> | null }) {
+export default function OrderSheet({ initial, timeZone, costs = null, paid = null, drinkTools = null }: { initial: SheetView; timeZone: string; title?: string; costs?: SheetCosts | null; paid?: Record<string, number> | null; drinkTools?: DrinkTools | null }) {
   const [view, setView] = useState(initial);
   const [mode, setMode] = useState<"sheet" | "store">("sheet");
   const [error, setError] = useState("");
@@ -1143,7 +1164,7 @@ export default function OrderSheet({ initial, timeZone, costs = null, paid = nul
         )}
         <Legend view={view} call={call} open={open} setOpen={setOpen} />
         {view.meta.note && <p className="mt-3 whitespace-pre-wrap">Note: {view.meta.note}</p>}
-        <Recipes view={view} call={call} onSaved={() => flash(`Recipe saved. ${RECIPE_EDIT_NOTE}`, 6000)} />
+        <Recipes view={view} call={call} drinkTools={drinkTools} onSaved={() => flash(`Recipe saved. ${RECIPE_EDIT_NOTE}`, 6000)} />
         <SyrupRecipes view={view} call={call} onSaved={() => flash("Syrup recipe saved for this event.")} />
       </article>
 

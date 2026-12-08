@@ -39,8 +39,30 @@ export const DIVE_SET_MENU_LINE =
 export const DIVE_MENU_SET_MESSAGE =
   "Your drink menu is set for the Dive Bar package: Margarita, Old Fashioned, Cosmopolitan, Lemon Drop and Moscow Mule. Your guests can also order any other classic you would find at a dive bar.";
 
+/**
+ * Drinks set by hand: an admin or manager edited a Dive Bar event's drinks in
+ * the drinks editor (lib/team/admin-drinks.ts). The set menu and the menu card
+ * no longer apply, nothing puts the set menu back while the event stays on
+ * Dive Bar, and the client still cannot change the drinks themselves.
+ */
+export const DIVE_BY_HAND_FIELD = "dive_drinks_by_hand";
+
+/** What update mode says when a client asks to change drinks our team set by hand. */
+export const DIVE_MENU_BY_TEAM_MESSAGE =
+  "Your drink menu was set by our team. Your guests can also order any other classic you would find at a dive bar. If you would like a change, our team can help.";
+
 export function isDiveBarPackage(pkg: unknown): boolean {
   return String(pkg ?? "").toLowerCase().includes("dive");
+}
+
+/** True when a Dive Bar event's drinks were set by hand by our team. */
+export function diveDrinksByHand(ed: Loose | null | undefined): boolean {
+  return !!ed && isDiveBarPackage(ed.package) && ed[DIVE_BY_HAND_FIELD] === true;
+}
+
+/** The line a client hears when a Dive Bar drink change is refused. */
+export function diveMenuSetMessage(ed: Loose | null | undefined): string {
+  return diveDrinksByHand(ed) ? DIVE_MENU_BY_TEAM_MESSAGE : DIVE_MENU_SET_MESSAGE;
 }
 
 export interface ClassicRecipe {
