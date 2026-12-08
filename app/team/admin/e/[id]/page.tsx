@@ -52,7 +52,7 @@ import { ORDERS_PATH } from "@/lib/team/supply-orders";
 import BusinessTab from "./business-tab";
 import { Details, DrinkSections } from "../../../e/[id]/event-details";
 import ChangeHistory from "./change-history";
-import DrinksEditor from "./drinks-editor";
+import DrinksEditor, { RemoveDrink } from "./drinks-editor";
 import type { DrinkTools } from "./order/order-sheet";
 import { clientListNow } from "@/lib/order-sheet-db";
 import { drinkChoices, drinkRows } from "@/lib/team/admin-drinks";
@@ -505,7 +505,14 @@ async function AdminEventPage({
                 packages={packages}
                 locationExtra={venuePhotos}
               />
-              <DrinkSections v={v} editHref={`/team/admin/e/${encodeURIComponent(id)}?tab=order`} changed={drinksChanged(held?.fields ?? [])} editor={drinksEditor} />
+              <DrinkSections
+                v={v}
+                editHref={`/team/admin/e/${encodeURIComponent(id)}?tab=order`}
+                changed={drinksChanged(held?.fields ?? [])}
+                editor={drinksEditor}
+                remove={drinkTools && v.drinks.length === drinkTools.count ? (i, name) => <RemoveDrink key={`rm-${session.version}-${i}`} sessionId={id} version={session.version} index={i} count={drinkTools.count} name={name} needsNote={drinkTools.needsNote} /> : undefined}
+                add={drinkTools ? <DrinksEditor key={`add-card-${session.version}`} {...editorProps} trigger="add" addLook="button" /> : undefined}
+              />
               {v.lastUpdated && <p className="text-xs text-[#A39585] px-1">Last updated {v.lastUpdated}</p>}
             </div>
           )}
@@ -581,9 +588,11 @@ async function AdminEventPage({
       {/* The same drinks editor as the Drinks card on Details: the list below recalculates from the saved drinks. */}
       {drinksEditor && (
         <section className="rounded-2xl border border-[#DDD5CC] bg-[#F5F0EB] px-4 py-3 print:hidden" data-drinks-block>
-          <h2 className="font-heading text-base font-bold text-[#2C2420]">Drinks</h2>
+          <div className="flex flex-wrap items-start justify-between gap-2">
+            <h2 className="font-heading text-base font-bold text-[#2C2420]">Drinks</h2>
+            <div className="contents">{drinksEditor}</div>
+          </div>
           <p className="text-sm text-[#2C2420]">{drinkRows(ed.signature_drinks).map((d) => d.name).join(", ") || "No signature drinks yet."}</p>
-          {drinksEditor}
         </section>
       )}
       {/* Order receipts: admins and managers add them; paid prices on lines are admins only (orderActualFor is null for managers). */}

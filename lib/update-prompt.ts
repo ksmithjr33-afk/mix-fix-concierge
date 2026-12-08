@@ -82,6 +82,9 @@ function pricePendingBlock(info: PricePendingInfo | null): string {
  * Extra classics past three follow the Full Bar extra drink rule here: a
  * manager request, no price quoted.
  */
+/** Team mode on Dive Bar: the client's set menu section is left out; DIVE BAR IN TEAM MODE (lib/team/team-chat.ts) applies. */
+const DIVE_TEAM_MODE_POINTER = "DIVE BAR: this event is on Dive Bar. You are in team mode, so follow DIVE BAR IN TEAM MODE at the end of this prompt for any drink change, not the client set menu rules.";
+
 function diveUpdateSection(card: boolean, drinkCount: number, byHand = false): string {
   if (byHand) {
     return `DIVE BAR MENU SET BY OUR TEAM: This client is on Dive Bar and our team set their drinks by hand: the signature_drinks in CURRENT EVENT DETAILS are their menu. Any request to add, remove, swap, rename, or change a drink, or to get a menu card, is refused at any date: do NOT call any tool for it, do NOT pass it to management, and reply with exactly: "${DIVE_MENU_BY_TEAM_MESSAGE}" Then ask if there is anything else they would like to change. Never offer a menu card. Never show a menu picture on Dive Bar.`;
@@ -118,7 +121,7 @@ export function buildUpdatePrompt(
   eventData: EventData,
   version: number,
   deadlines: Deadlines,
-  extra: { booked?: BookedPrice | null; recorded?: Recorded | null; recap?: ChatRecap | null; pricePending?: PricePendingInfo | null; planner?: string; packageSection?: string; serviceFee?: boolean; serviceFeeBartenderOnly?: boolean } = {}
+  extra: { booked?: BookedPrice | null; recorded?: Recorded | null; recap?: ChatRecap | null; pricePending?: PricePendingInfo | null; planner?: string; packageSection?: string; serviceFee?: boolean; serviceFeeBartenderOnly?: boolean; teamMode?: boolean } = {}
 ): string {
   const paymentPreference = String(eventData.payment_preference ?? "").trim();
   // Older events' special requests were written for our team: the concierge never sees them, and what it sends is added to them.
@@ -199,7 +202,7 @@ ${recapBlock(extra.recap ?? null)}
 
 PACKAGE RULES STILL APPLY: The client is on ${pkg}. Any new or swapped drink must follow DRINK SOURCING BY PACKAGE and the mocktail rule below exactly like intake. A Dive Bar client cannot change the drink menu at any time except through the DIVE BAR MENU CARD rules below, an Essentials Bar or The Big Day Bar client can only pick from the craft menu and cannot add a mocktail, and only Full Bar and Premium Bar can have mocktails. If a client asks for something their package does not allow, say it is not part of their package menu, offer the closest allowed option, and quote nothing.
 
-${dive ? `${diveUpdateSection(card, drinkCount, diveDrinksByHand(eventData))}\n\n` : ""}MENU IMAGES IN UPDATE MODE: Follow MENU IMAGES below, with one difference: show the menu when the client asks to add or swap a drink, and any time they ask to see the menu. Inside 6 days show it only when the client asks to see it. Current dive_menu_requested: ${eventData.dive_menu_requested === true ? "true" : "false"}.
+${dive ? `${extra.teamMode ? DIVE_TEAM_MODE_POINTER : diveUpdateSection(card, drinkCount, diveDrinksByHand(eventData))}\n\n` : ""}MENU IMAGES IN UPDATE MODE: Follow MENU IMAGES below, with one difference: show the menu when the client asks to add or swap a drink, and any time they ask to see the menu. Inside 6 days show it only when the client asks to see it. Current dive_menu_requested: ${eventData.dive_menu_requested === true ? "true" : "false"}.
 
 The sections below come from the intake planning flow. Use them only for the package rules, drink sourcing, recipes, add ons, and deadlines. In update mode, ignore any instruction in them to walk through steps or phases, to ask cocktail or mocktail drink by drink, to offer the add ons list unprompted, to quote additional drink pricing, to hand off extending hours (hours are a PRICE CHANGE here), or to call submit_event_data.
 

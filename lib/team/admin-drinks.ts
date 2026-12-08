@@ -12,7 +12,8 @@
 //   no mocktail recipe is ever written (a mocktail is the "options coming" spot).
 // Warnings that need a note (saved as a team note):
 //   any change to a Dive Bar event's drinks (the set menu): set menu drinks can
-//   come off, and drinks from the classics or the craft menu can go on. The
+//   come off, and drinks from the classics or the craft menu, or a custom drink
+//   with its recipe, can go on. The
 //   event is marked dive_drinks_by_hand, so nothing puts the set menu back.
 //   Clients still cannot change Dive Bar drinks (lib/event-diff.ts),
 //   a classic on Essentials (the specialty menu only),
@@ -80,7 +81,7 @@ export const MOCKTAIL_NOT_INCLUDED = "This package does not include mocktails. A
 export const OVER_EXTRA_LIMIT = `More than ${EXTRA_DRINK_LIMIT} drinks past the package count. That needs a note.`;
 export const NOTE_NEEDED = "Add a note saying why, then save again.";
 export const DIVE_SET_MENU_CHANGE = "Dive Bar has a set menu. Changing its drinks needs a note.";
-export const DIVE_ONLY_MENU = "On Dive Bar, add a drink from the classics or the craft menu.";
+export const DIVE_ONLY_MENU = "On Dive Bar, add a classic, a craft menu drink, or a custom drink with its recipe.";
 
 /**
  * The drinks the admin saved, checked. Saved drinks (keep) stay exactly as they
@@ -128,8 +129,7 @@ export function cleanAdminDrinks(raw: unknown, pkg: unknown, opt: ModelOpt, save
       out.push({ name: m.name, base_spirit: m.base_spirit, ingredients: m.ingredients, garnish: m.garnish, description: m.description, is_mocktail: false, is_custom: false });
       continue;
     }
-    // A custom drink with its exact recipe.
-    if (dive) return { ok: false, error: DIVE_ONLY_MENU };
+    // A custom drink with its exact recipe (on Dive Bar too, under the note warning above).
     if (pool === "classics") return { ok: false, error: "Bartender Only covers the classics only: no custom drinks." };
     if (d?.is_mocktail) return { ok: false, error: `No mocktail recipes: pick "${MOCKTAIL_FOLLOWUP_NAME}" and our team sends options.` };
     const name = str(d?.name);

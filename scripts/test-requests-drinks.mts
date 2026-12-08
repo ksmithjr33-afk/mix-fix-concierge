@@ -375,7 +375,7 @@ reset();
   check("  the shopping list follows the drinks, not the well", sheet.recipes(session().event_data as never).map((r) => r.name).join(",") === "Margarita,Paloma");
   const custom = drinks.cleanAdminDrinks({ drinks: [{ name: "House Thing", ingredients: "2 oz vodka" }], note: "x" }, "Dive Bar", {}, SET);
   const mocktail = drinks.cleanAdminDrinks({ drinks: [{ key: drinks.MOCKTAIL_KEY }], note: "x" }, "Dive Bar", {}, SET);
-  check("  only the classics or the craft menu: a custom drink and the mocktail spot are refused", !custom.ok && !mocktail.ok);
+  check("  a custom drink is allowed for admins (with the note); the mocktail spot is not", custom.ok && !mocktail.ok);
   const choices = drinks.drinkChoices("Dive Bar");
   check("  the picker offers the craft menu and the classics, each with the note warning", choices.some((c) => c.key.startsWith("craft:")) && choices.some((c) => c.key.startsWith("classic:")) && choices.every((c) => c.warn === drinks.DIVE_SET_MENU_CHANGE));
 
@@ -403,6 +403,72 @@ reset();
   void updatePrompt;
 }
 
+// ===== Follow ups to a8c528d: custom drinks on Dive Bar, team mode on Dive Bar, the editor easy to find =====
+{
+  const SET = diveMenu.diveSetMenuDrinks();
+  const resetDive = () => reset({ package: "Dive Bar", signature_drinks: SET, dive_set_menu: true });
+  const HOUSE = { name: "House Mule", ingredients: "2 oz vodka\n0.5 oz lime juice\nTop with ginger beer" };
+
+  // The picker on Dive Bar today.
+  const diveChoices = drinks.drinkChoices("Dive Bar");
+  check("Dive Bar picker offers Dirty Martini (Classics) and Espresso Martini (craft menu)", diveChoices.some((c) => c.name === "Dirty Martini" && c.group.startsWith("Classics")) && diveChoices.some((c) => c.name === "Espresso Martini" && !c.group.startsWith("Classics")));
+  check("  the picker shows Custom drink on Dive Bar (not classics only)", !diveChoices.every((c) => c.group.startsWith("Classics")) && src("app/team/admin/e/[id]/drinks-editor.tsx").includes('!choices.every((c) => c.group.startsWith("Classics")) && <option value="custom">'));
+
+  // 1. Custom drinks on Dive Bar, admins and managers only.
+  resetDive();
+  const noNote = await saveDrinks([0, 1, 2, 3, 4].map((keep) => ({ keep })).concat([HOUSE as never]), { mode: "keep" }, "", manager);
+  check("Dive Bar custom drink without a note is refused (the same warning)", !noNote.ok && (noNote.ok ? "" : noNote.error).includes(drinks.DIVE_SET_MENU_CHANGE));
+  for (const [mode, expect] of [["engine", 1950], ["keep", 1900], ["manual", 1940]] as const) {
+    resetDive();
+    const r = await saveDrinks([0, 1, 2, 3, 4].map((keep) => ({ keep })).concat([HOUSE as never]), { mode, total: mode === "manual" ? 1940 : undefined }, "Client's own recipe, agreed", manager);
+    const last = (session().event_data.signature_drinks as Record<string, unknown>[]).at(-1)!;
+    check(`  custom drink saved on Dive Bar, price "${mode}": total ${expect}`, r.ok && last.name === "House Mule" && last.is_custom === true && Number(session().booked_price?.total) === expect, JSON.stringify(r) + " " + session().booked_price?.total);
+  }
+  check("  marked set by hand, the recipe kept with its amounts", session().event_data.dive_drinks_by_hand === true && JSON.stringify(session().event_data.signature_drinks).includes("0.5 oz lime juice"));
+  check("  the bartender recipes show it", sheet.recipes(session().event_data as never).some((r) => r.name === "House Mule"));
+  const mockRecipe = drinks.cleanAdminDrinks({ drinks: [{ name: "Virgin Mule", ingredients: "ginger beer", is_mocktail: true }], note: "x" }, "Dive Bar", {}, SET);
+  check("  no mocktail recipes on Dive Bar either", !mockRecipe.ok);
+  const farD = diff.computeDeadlines(DATE, new Date());
+  const clientCustom = diff.planUpdate({ package: "Dive Bar", dive_set_menu: true, event_date: DATE, signature_drinks: SET } as never, { signature_drinks: [...SET, { name: "House Mule", ingredients: ["2 oz vodka"], is_custom: true }] }, { deadlines: farD });
+  check("  clients still cannot add one", clientCustom.diveMenuSet && !(clientCustom.applied?.changes ?? []).length);
+
+  // 2. Team mode on Dive Bar: the admin rule.
+  resetDive();
+  const teamNoNote = await team.teamApplyUpdate({ session: session() as never, partial: { signature_drinks: SET.slice(0, 4) }, staff: manager as never, priceChoice: undefined, teamNote: "", origin });
+  check("Team mode Dive Bar drink change asks for the note first", teamNoNote.kind === "refused" && teamNoNote.reason === team.DIVE_NOTE_NEEDED && (session().event_data.signature_drinks as unknown[]).length === 5, JSON.stringify(teamNoNote));
+  const teamOff = await team.teamApplyUpdate({ session: session() as never, partial: { signature_drinks: SET.slice(0, 4) }, staff: manager as never, priceChoice: undefined, teamNote: "No Moscow Mule, client asked", origin });
+  check("  with a note it saves: a set menu drink off", teamOff.kind === "saved" && (session().event_data.signature_drinks as unknown[]).length === 4, JSON.stringify(teamOff));
+  check("  marked set by hand, the note on the team notes", session().event_data.dive_drinks_by_hand === true && session().event_data.dive_set_menu === false && String(session().event_data.team_notes).includes("Drinks: No Moscow Mule, client asked"));
+  check("  nothing to the client", !calls.some((c) => c.body.phone === "+12145550199"));
+  const withCustom = [...(session().event_data.signature_drinks as unknown[]), { name: "Espresso Martini", base_spirit: "vodka", ingredients: ["2 oz vodka", "1 oz coffee liqueur", "1 oz fresh espresso"] }, { name: "House Mule", base_spirit: "vodka", ingredients: ["2 oz vodka", "Top with ginger beer"], is_custom: true }];
+  const ask = await team.teamApplyUpdate({ session: session() as never, partial: { signature_drinks: withCustom }, staff: manager as never, priceChoice: undefined, teamNote: "Added two for the client", origin });
+  check("  drinks past what the event has: the price choice is asked in chat", ask.kind === "ask_price" && ask.standard === 100 && (session().event_data.signature_drinks as unknown[]).length === 4, JSON.stringify(ask));
+  const kept = await team.teamApplyUpdate({ session: session() as never, partial: { signature_drinks: withCustom }, staff: manager as never, priceChoice: { mode: "keep" }, teamNote: "Added two for the client", origin });
+  check("  then saved with the choice (keep): a craft drink and a custom drink on", kept.kind === "saved" && (session().event_data.signature_drinks as unknown[]).length === 6 && Number(session().booked_price?.total) === 1900, JSON.stringify(kept) + " " + session().booked_price?.total);
+  const fullBar = (() => { reset(); return team.teamDrinksPartial(session().event_data, { signature_drinks: [MULE] }, ""); })();
+  check("  other packages need no note in team mode", fullBar.ok && !("dive_drinks_by_hand" in (fullBar.ok ? fullBar.partial : {})));
+  const diveEd = { package: "Dive Bar", dive_set_menu: true, event_date: DATE, signature_drinks: SET } as never;
+  const teamPrompt = updatePrompt.buildUpdatePrompt(diveEd, 1, farD, { teamMode: true });
+  const clientPrompt = updatePrompt.buildUpdatePrompt(diveEd, 1, farD, {});
+  check("  team mode prompt: the client set menu rule is left out, the team rule applies", !teamPrompt.includes("DIVE BAR SET MENU:") && teamPrompt.includes("DIVE BAR IN TEAM MODE") && team.teamPromptSection(manager).includes("DIVE BAR IN TEAM MODE"));
+  check("The plain client link is unchanged: the set menu rule stays", clientPrompt.includes("DIVE BAR SET MENU:") && !clientPrompt.includes("DIVE BAR IN TEAM MODE"));
+  const route = src("app/api/chat/route.ts");
+  check("  only a signed in admin or manager gets team mode (teamMode from the session check)", route.includes("teamMode: !!team") && route.includes("const team = partner ? null : await teamChatStaff("));
+  check("  a client quote stays the client path", route.includes(": quoteEventUpdate(session.id, input)"));
+
+  // 3. The drinks editor easy to find.
+  const editor = src("app/team/admin/e/[id]/drinks-editor.tsx");
+  const details = src("app/team/e/[id]/event-details.tsx");
+  const page = src("app/team/admin/e/[id]/page.tsx");
+  check("The editor opens from a clear \"Add or remove drinks\" button (no small Edit)", editor.includes(">\n            Add or remove drinks\n") && !/>\s*Edit\s*</.test(editor) && editor.includes("border-2 border-[#B5845A] bg-white"));
+  check("  at the top right of the Details Drinks card (in the heading row)", /justify-between[^\n]*\n\s*<h3[\s\S]{0,900}?\{editor && <div className="contents">\{editor\}<\/div>\}\s*<\/div>/.test(details));
+  check("  the same button on the Shopping list's Drinks block heading", /data-drinks-block>\s*<div className="flex flex-wrap items-start justify-between gap-2">\s*<h2[^>]*>Drinks<\/h2>\s*<div className="contents">\{drinksEditor\}<\/div>/.test(page));
+  check("  Remove on each drink, on the drink name line, with one confirm", /\{d\.name\}<\/span>\s*\{remove\?\.\(i, d\.name\)\}/.test(details) && page.includes("remove={drinkTools && v.drinks.length === drinkTools.count ? (i, name) => <RemoveDrink") && editor.includes("Remove {name} from this event?"));
+  check("  an \"Add a drink\" button under the list", /<\/ul>\s*\{add && <div className="mt-3">\{add\}<\/div>\}/.test(details) && page.includes('trigger="add" addLook="button"') && editor.includes('addLook === "button" ? "min-h-[44px] rounded-lg border-2'));
+  check("  the other link reads \"Edit recipe wording\"", details.includes(">\n              Edit recipe wording\n") && !details.includes("Edit a recipe&apos;s wording"));
+  check("  the bartender view gets none of it (props only from the manager page)", !src("app/team/e/[id]/event-tabs.tsx").includes("RemoveDrink"));
+}
+
 // ===== Hard refusals that stay =====
 {
   const boCraft = drinks.cleanAdminDrinks({ drinks: [{ key: "craft:Poison Apple" }], note: "client asked" }, "Bartender Only", { pricingModel: "service_fee" }, []);
@@ -419,7 +485,7 @@ reset();
 
 // ===== Screen text and privacy =====
 {
-  const files = ["app/team/admin/e/[id]/request-card.tsx", "app/team/admin/e/[id]/drinks-editor.tsx", "lib/client-requests.ts", "lib/team/team-chat.ts", "lib/team/admin-drinks.ts", "lib/dive-menu.ts"];
+  const files = ["app/team/admin/e/[id]/request-card.tsx", "app/team/admin/e/[id]/drinks-editor.tsx", "lib/client-requests.ts", "lib/team/team-chat.ts", "lib/team/admin-drinks.ts", "lib/dive-menu.ts", "app/team/e/[id]/event-details.tsx"];
   const strings = files.flatMap((f) => (src(f).match(/>[^<>{}]*[A-Za-z][^<>{}]*</g) ?? []).concat(src(f).match(/"[A-Z][^"]{8,}"/g) ?? []));
   const hyph = strings.filter((s) => /[A-Za-z]-[A-Za-z]/.test(s) && !/https?:|data-|aria-|-\[|text-|bg-|px-|py-|Content-Type/.test(s));
   check("No hyphens in screen text", hyph.length === 0, hyph.slice(0, 5).join(" | "));

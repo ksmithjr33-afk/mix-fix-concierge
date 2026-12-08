@@ -142,11 +142,27 @@ export function WhatChanged({ v }: { v: StaffEventView }) {
 
 /**
  * Signature drinks (or the Dive Bar set menu) and the classics. Read only for
- * staff; on the manager view `editor` (the drinks editor: add, remove, replace,
- * reorder) sits in the card's heading, and editHref opens the Shopping list
- * tab, where each recipe's wording is edited for this event.
+ * staff. On the manager view `editor` is the "Add or remove drinks" button at
+ * the card's top right, `remove` gives each drink a Remove on its name line (one
+ * confirm), `add` is the "Add a drink" button under the list, and editHref
+ * ("Edit recipe wording") opens the Shopping list tab, where each recipe's
+ * wording is edited for this event.
  */
-export function DrinkSections({ v, editHref, changed = false, editor }: { v: StaffEventView; editHref?: string; changed?: boolean; editor?: React.ReactNode }) {
+export function DrinkSections({
+  v,
+  editHref,
+  changed = false,
+  editor,
+  remove,
+  add,
+}: {
+  v: StaffEventView;
+  editHref?: string;
+  changed?: boolean;
+  editor?: React.ReactNode;
+  remove?: (index: number, name: string) => React.ReactNode;
+  add?: React.ReactNode;
+}) {
   if (v.planning) {
     return (
       <section className={card}>
@@ -159,14 +175,17 @@ export function DrinkSections({ v, editHref, changed = false, editor }: { v: Sta
     <>
       {editor && v.drinks.length === 0 && (
         <section className={card}>
-          <h3 className="font-heading text-base font-bold text-[#2C2420]">Signature drinks</h3>
+          <div className="flex flex-wrap items-start justify-between gap-2 mb-2">
+            <h3 className="font-heading text-base font-bold text-[#2C2420]">Signature drinks</h3>
+            <div className="contents">{editor}</div>
+          </div>
           <p className="text-sm text-[#6B5D52]">No signature drinks yet.</p>
-          {editor}
+          {add && <div className="mt-3">{add}</div>}
         </section>
       )}
       {v.drinks.length > 0 && (
         <section className={card}>
-          <div className="flex items-start justify-between gap-2 mb-2">
+          <div className="flex flex-wrap items-start justify-between gap-2 mb-2">
             <h3 className="font-heading text-base font-bold text-[#2C2420]">
               {v.setMenu ? "Dive Bar set menu" : v.menuCard ? "Dive Bar menu card" : "Signature drinks"}
               {changed && (
@@ -180,22 +199,21 @@ export function DrinkSections({ v, editHref, changed = false, editor }: { v: Sta
                 Edit
               </a>
             )}
+            {editor && <div className="contents">{editor}</div>}
           </div>
-          {editor && (
-            <div className="mb-2">
-              {editor}
-              {editHref && (
-                <a href={editHref} className="text-xs text-[#9A7049] underline">
-                  Edit a recipe&apos;s wording on the Shopping list
-                </a>
-              )}
-            </div>
+          {editor && editHref && (
+            <a href={editHref} className="mb-2 inline-block text-xs text-[#9A7049] underline" title="On the Shopping list tab, for this event only">
+              Edit recipe wording
+            </a>
           )}
           <ul className="space-y-3">
             {v.drinks.map((d, i) => (
               <li key={i} className="border-b border-[#DDD5CC] last:border-0 pb-3 last:pb-0">
-                <div className="flex items-center justify-between gap-2">
-                  <span className="font-heading font-bold text-[#B5845A]">{d.name}</span>
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div className="flex flex-1 flex-wrap items-center">
+                    <span className="font-heading font-bold text-[#B5845A]">{d.name}</span>
+                    {remove?.(i, d.name)}
+                  </div>
                   {d.kind && <span className="text-xs text-[#A39585] bg-[#E8DDD5] px-2 py-0.5 rounded-full shrink-0">{d.kind}</span>}
                 </div>
                 <ul className="mt-1 text-sm text-[#2C2420] space-y-0.5">
@@ -209,6 +227,7 @@ export function DrinkSections({ v, editHref, changed = false, editor }: { v: Sta
               </li>
             ))}
           </ul>
+          {add && <div className="mt-3">{add}</div>}
         </section>
       )}
 

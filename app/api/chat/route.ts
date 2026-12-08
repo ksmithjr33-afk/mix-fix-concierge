@@ -1,5 +1,5 @@
 import Anthropic from "@anthropic-ai/sdk";
-import { teamApplyUpdate, teamChatStaff, teamPromptSection, teamToolResult, TEAM_PRICE_PROPERTY } from "@/lib/team/team-chat";
+import { teamApplyUpdate, teamChatStaff, teamDrinksPartial, teamPromptSection, teamToolResult, TEAM_PRICE_PROPERTY } from "@/lib/team/team-chat";
 import type { StaffMember } from "@/lib/team/event-view";
 import { parkFromUpdate } from "@/lib/client-requests-db";
 import { clientWords } from "@/lib/client-requests";
@@ -421,6 +421,7 @@ async function updateModeResponse(session: SessionRow, messages: ChatMessage[], 
     packageSection: bookingPackageSection(session, String(eventData.package ?? ""), messages, approvalOnly ? "approval" : "update"),
     serviceFee: isServiceFeeEvent(session.booked_price, session),
     serviceFeeBartenderOnly: isServiceFeeBartenderOnlyBooking(eventData.package, session),
+    teamMode: !!team,
   });
   // A price the client mentions while one is pending goes on the admins' summary.
   const lastUser = [...messages].reverse().find((m) => m.role === "user")?.content ?? "";
@@ -541,7 +542,12 @@ async function updateModeResponse(session: SessionRow, messages: ChatMessage[], 
               continue;
             }
             if (toolUse.name === "quote_price_change") {
-              lastQuote = await quoteEventUpdate(session.id, input).catch((err) => {
+              // Team mode prices like an admin edit (Dive Bar drinks by hand, no cutoff); the client link is unchanged.
+              const teamQuote = team ? teamDrinksPartial(eventData as Record<string, unknown>, input as Record<string, unknown>, typeof input.team_note === "string" ? input.team_note : "note") : null;
+              lastQuote = await (team
+                ? quoteEventUpdate(session.id, (teamQuote?.ok ? teamQuote.partial : input) as never, undefined, { ignoreCutoff: true, adminFields: true })
+                : quoteEventUpdate(session.id, input)
+              ).catch((err) => {
                 console.error("quote_price_change failed:", err);
                 return null;
               });

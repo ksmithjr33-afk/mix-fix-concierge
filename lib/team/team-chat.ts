@@ -9,6 +9,10 @@
 // does anyone in Bartender view. The plain link never gets it: nothing typed,
 // and nothing in the address or the request body, can turn it on. The body can
 // only turn it off ("Switch to client view"). Server only.
+//
+// Dive Bar drinks follow the admin rule here (lib/team/admin-drinks.ts), not
+// the client's set menu rule: any drink change is allowed with a short note,
+// and the event is marked dive_drinks_by_hand so the set menu never comes back.
 
 import { getCurrentStaff } from "@/lib/team/auth";
 import { isAdminRole } from "@/lib/team/roles";
@@ -22,6 +26,7 @@ import { packageDrinkCount } from "@/lib/event-diff";
 import { EXTRA_DRINK_LIMIT } from "@/lib/team/admin-drinks";
 import { bartenderOnlyWedding } from "@/lib/team/admin-edit-db";
 import { unpriced } from "@/lib/price-pending";
+import { DIVE_BY_HAND_FIELD, isDiveBarPackage } from "@/lib/dive-menu";
 
 /** The signed in admin or manager for this turn, or null. `clientView` (from the page) can only turn it off. */
 export async function teamChatStaff(o: { clientView?: unknown; partner?: unknown }): Promise<StaffMember | null> {
@@ -40,9 +45,24 @@ export function teamPromptSection(staff: Pick<StaffMember, "name">): string {
     `TEAM MODE. You are talking with ${name} from our team (an admin or manager), not the client. Speak to them as a colleague.`,
     "Every change they ask for is saved as an admin edit. Nothing is passed along to management and nothing waits for approval: never use manager_request or change_approval_needed, and never say a manager will reach out.",
     "Drinks beyond the package count are allowed. Send the full signature_drinks array. More than 3 past the package count needs a short reason in team_note.",
+    DIVE_TEAM_RULE,
     "When a change affects the price, the tool tells you the standard price. Ask which they want: charge the standard price, keep the total as it is, or type a new total. Then call update_event_data again with team_price_choice.",
     "Nothing you save is sent to the client, and the team is not texted: the change shows on the event as changes not sent to the team.",
   ].join("\n");
+}
+
+/** Dive Bar in team mode: the admin rule, not the client's set menu. Overrides the DIVE BAR rules above. */
+export const DIVE_TEAM_RULE =
+  "DIVE BAR IN TEAM MODE: the Dive Bar set menu and menu card rules above are for clients only. In team mode, Dive Bar drinks can be removed, swapped, or added: any classic, any craft menu drink, or a custom drink with its full recipe and oz amounts (no mocktail recipes). Every Dive Bar drink change needs a short note: before saving, ask why and what was agreed, then send it in team_note with the complete signature_drinks array. When drinks go past what the event has, the tool asks for the price choice like any other priced change.";
+
+export const DIVE_NOTE_NEEDED = "Dive Bar has a set menu. Ask for a short note saying why and what was agreed, then send it in team_note with the drinks.";
+
+/** Team mode's version of a concierge update: Dive Bar drinks marked as set by hand, or refused when the note is missing. */
+export function teamDrinksPartial(ed: Record<string, unknown>, partial: Record<string, unknown>, teamNote: string): { ok: true; partial: Record<string, unknown> } | { ok: false; reason: string } {
+  const pkg = "package" in partial ? partial.package : ed.package;
+  if (!Array.isArray(partial.signature_drinks) || !isDiveBarPackage(ed.package) || !isDiveBarPackage(pkg)) return { ok: true, partial };
+  if (!teamNote.trim()) return { ok: false, reason: DIVE_NOTE_NEEDED };
+  return { ok: true, partial: { ...partial, [DIVE_BY_HAND_FIELD]: true } };
 }
 
 /** The tool property added in team mode. */
@@ -85,13 +105,17 @@ export async function teamApplyUpdate(o: {
   delete partial.team_price_choice;
   const noWedding = bartenderOnlyWedding(partial, session as never);
   if (noWedding) return { kind: "refused", reason: noWedding };
+  // Dive Bar drinks: the admin rule, with a note.
+  const dive = teamDrinksPartial(ed, partial, o.teamNote);
+  if (!dive.ok) return { kind: "refused", reason: dive.reason };
+  Object.assign(partial, dive.partial);
   // Extra drinks: accepted, priced at $50 each by the engine. Past 3 extra needs the reason in team_note.
   if (Array.isArray(partial.signature_drinks)) {
     const extra = extrasPast(partial.package ?? ed.package, partial.signature_drinks, ed.signature_drinks);
     if (extra > EXTRA_DRINK_LIMIT && !o.teamNote.trim()) return { kind: "refused", reason: `That is ${extra} drinks past the package count. Ask for a short reason and send it in team_note.` };
     if (extra > 0) partial[ACCEPT_EXTRA_DRINKS] = true;
   }
-  if (o.teamNote.trim()) partial.team_notes = withTeamNotes(ed, [o.teamNote.trim()]).team_notes;
+  if (o.teamNote.trim()) partial.team_notes = withTeamNotes(ed, [partial[DIVE_BY_HAND_FIELD] ? `Drinks: ${o.teamNote.trim()}` : o.teamNote.trim()]).team_notes;
 
   const quote = await quoteEventUpdate(session.id, partial as never, undefined, { ignoreCutoff: true, adminFields: true }).catch(() => null);
   const amount = quote?.price && !unpriced(quote.price) ? Number(quote.price.amount ?? 0) : 0;

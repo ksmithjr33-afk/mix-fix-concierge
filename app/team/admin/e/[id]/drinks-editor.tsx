@@ -37,6 +37,7 @@ export default function DrinksEditor({
   canAdd,
   note: blockNote = "",
   trigger = "edit",
+  addLook = "link",
 }: {
   sessionId: string;
   version: number;
@@ -45,7 +46,8 @@ export default function DrinksEditor({
   included: number;
   canAdd: boolean; // false on Dive Bar, Beer and Wine
   note?: string; // why drinks cannot be changed here, when canAdd is false
-  trigger?: "edit" | "add"; // "add": an "Add a drink" link that opens with a new drink to pick
+  trigger?: "edit" | "add"; // "add": "Add a drink", opening with a new drink to pick
+  addLook?: "link" | "button"; // a link on Cocktail Recipes, a button on the Details Drinks card
 }) {
   const router = useRouter();
   const start = (): Item[] => saved.map((d, i) => ({ kind: "keep", keep: i, name: d.name, recipe: d.recipe }));
@@ -122,12 +124,17 @@ export default function DrinksEditor({
     return (
       <div className="flex flex-wrap items-center gap-2">
         {canAdd && trigger === "add" ? (
-          <button type="button" onClick={() => { reset(); setItems([...start(), { kind: "menu", key: "" }]); setDone(""); setOpen(true); }} className="min-h-[36px] font-sans text-[13px] text-[#9A7049] underline" data-add-drink>
+          <button
+            type="button"
+            onClick={() => { reset(); setItems([...start(), { kind: "menu", key: "" }]); setDone(""); setOpen(true); }}
+            className={addLook === "button" ? "min-h-[44px] rounded-lg border-2 border-[#B5845A] px-4 py-2 text-sm font-semibold text-[#9A7049] hover:bg-[#EDE6DF]" : "min-h-[36px] font-sans text-[13px] text-[#9A7049] underline"}
+            data-add-drink
+          >
             Add a drink
           </button>
         ) : canAdd ? (
-          <button type="button" onClick={() => { reset(); setDone(""); setOpen(true); }} className="inline-flex min-h-[44px] items-center rounded-lg px-2 text-sm font-medium text-[#9A7049] hover:bg-[#EDE6DF]" aria-label="Edit drinks">
-            Edit
+          <button type="button" onClick={() => { reset(); setDone(""); setOpen(true); }} className="inline-flex min-h-[44px] items-center rounded-lg border-2 border-[#B5845A] bg-white px-3 py-2 text-sm font-semibold text-[#9A7049] hover:bg-[#EDE6DF]" data-open-drinks-editor>
+            Add or remove drinks
           </button>
         ) : (
           blockNote && <p className="text-xs text-[#6B5D52]">{blockNote}</p>
@@ -139,7 +146,7 @@ export default function DrinksEditor({
 
   const confirmReady = !preview?.priced || priceChosen(mode, manual, preview);
   return (
-    <div className="mt-2 space-y-3 rounded-xl border border-[#DDD5CC] bg-white px-3 py-3" data-drinks-editor>
+    <div className="mt-2 w-full basis-full space-y-3 rounded-xl border border-[#DDD5CC] bg-white px-3 py-3" data-drinks-editor>
       <p className="text-sm text-[#6B5D52]">
         {included} signature drinks are included. Each one past that is $50. Saved drinks keep their recipe.
       </p>
@@ -287,13 +294,13 @@ export function RemoveDrink({ sessionId, version, index, count, name, needsNote 
 
   if (!open) {
     return (
-      <button type="button" onClick={start} className="ml-2 font-sans text-[12px] text-[#A0412D] hover:underline print:hidden" data-remove-drink>
+      <button type="button" onClick={start} className="ml-2 font-sans text-[12px] text-[#A0412D] hover:underline print:hidden" data-remove-drink aria-label={`Remove ${name}`}>
         Remove
       </button>
     );
   }
   return (
-    <div className="my-2 space-y-2 rounded-lg border border-[#C9C9C9] bg-[#FAFAFA] p-3 font-sans text-[14px] print:hidden" data-remove-confirm>
+    <div className="my-2 w-full basis-full space-y-2 rounded-lg border border-[#C9C9C9] bg-[#FAFAFA] p-3 font-sans text-[14px] print:hidden" data-remove-confirm>
       <p className="font-medium text-[#2C2420]">Remove {name} from this event?</p>
       {needsNote && (
         <div className="space-y-1 rounded-lg border border-[#E3C9A0] bg-[#FFF8EC] px-3 py-2">
